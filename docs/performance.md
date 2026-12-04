@@ -37,7 +37,7 @@ shoji has no engine to ship: WebKit is part of macOS.
 | Animated page, drawn in the terminal | **30 fps**, 34% of one core (full Retina pane, 2560×1530 px) |
 | Static page, idle | **0.9% of one core** |
 | A change on an idle page appears after | ≈ 0.1 s |
-| One frame: snapshot · handover to Ghostty | ≈ 3 ms · < 1 ms (shared memory) / 2 ms (temp file) |
+| One frame: draw (CoreAnimation) · handover to Ghostty | ≈ 7 ms (1280×800) / 12 ms (Retina, 2560×1600) · < 1 ms (shared memory) / 2 ms (temp file) |
 | Typing / hover updates | only the changed rows are sent (e.g. 24 of 1512 rows per keystroke) |
 
 Idle cost is low because the page tells shoji when it changes (DOM edits, animations and

@@ -109,8 +109,9 @@ local file is blocked by WebKit itself, so local reports and prototypes can't ph
 ## How it works
 
 A `WKWebView` lives in an off-screen window (kept live with WebKit's occlusion check
-turned off), is snapshotted when it changes, and each frame is handed to the terminal
-as raw pixels through a temp file — no image data goes through the terminal stream. The
+turned off). When the page changes, its layer tree — which WebKit mirrors into shoji's
+process — is drawn by CoreAnimation, the compositor Safari shows, so 3D transforms come
+out right; each frame is handed to the terminal as raw pixels through a temp file — no image data goes through the terminal stream. The
 image is created once; after that only the rows that changed are written into it in place,
 inside a synchronized update, so nothing flickers and typing or hovering sends little.
 Mouse reports (SGR with pixel coordinates) and keys become `NSEvent`s for the page.

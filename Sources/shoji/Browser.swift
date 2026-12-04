@@ -41,7 +41,9 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
   var onStatus: (() -> Void)?
   var lastActivity = Date()
 
-  // frames
+  // frames: CoreAnimation draws the page's layer tree (LayerCapture.swift); without
+  // Metal, WebKit's takeSnapshot does (it flattens 3D transforms)
+  private let layers = LayerCapture()
   private var lastFrame: [UInt8] = []
   private var capturing = false
   private var activeUntil = Date()          // capture fast until then
@@ -168,6 +170,10 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
 
   private func capture() {
     guard !capturing, display.ready else { return }
+    if let layers = layers, let layer = web.layer, let f = layers.render(layer, size: web.bounds.size, scale: scale) {
+      show(f.rgba, width: f.width, height: f.height)
+      return
+    }
     capturing = true
     let cfg = WKSnapshotConfiguration()
     cfg.rect = web.bounds
@@ -175,15 +181,20 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
       guard let self = self else { return }
       self.capturing = false
       guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-            var px = Browser.rgba(cg) else { return }
-      let w = cg.width, h = cg.height
-      let changed = Browser.changedRows(old: self.lastFrame, new: px, width: w, height: h)
-      if changed.isEmpty { return }                  // nothing changed: send nothing
-      swap(&self.lastFrame, &px)
-      let full = self.lastFrame.withUnsafeBytes { self.display.showFrame(rgba: $0, width: w, height: h, changedRows: changed) }
-      log(full ? "frame \(w)x\(h) full" : "frame rows \(changed.lowerBound)..<\(changed.upperBound) of \(h)")
-      self.activeUntil = max(self.activeUntil, Date().addingTimeInterval(0.3))   // still changing: keep up
+            let px = Browser.rgba(cg) else { return }
+      self.show(px, width: cg.width, height: cg.height)
     }
+  }
+
+  /// Send a frame to the display — only the rows that changed, nothing if none did.
+  private func show(_ frame: [UInt8], width w: Int, height h: Int) {
+    var px = frame
+    let changed = Browser.changedRows(old: lastFrame, new: px, width: w, height: h)
+    if changed.isEmpty { return }                  // nothing changed: send nothing
+    swap(&lastFrame, &px)
+    let full = lastFrame.withUnsafeBytes { display.showFrame(rgba: $0, width: w, height: h, changedRows: changed) }
+    log(full ? "frame \(w)x\(h) full" : "frame rows \(changed.lowerBound)..<\(changed.upperBound) of \(h)")
+    activeUntil = max(activeUntil, Date().addingTimeInterval(0.3))   // still changing: keep up
   }
 
   /// Pixels of an image as RGBA bytes.
@@ -385,6 +396,22 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
 
   /// A PNG of what's in view. scale 1 = CSS pixels (smaller files), 2 = Retina.
   func screenshot(to path: String, scale outScale: Double, _ done: @escaping ([String: Any]) -> Void) {
+    if let layers = layers, let layer = web.layer, let f = layers.render(layer, size: web.bounds.size, scale: outScale) {
+      guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: f.width, pixelsHigh: f.height, bitsPerSample: 8,
+                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: f.width * 4, bitsPerPixel: 32),
+            let data = rep.bitmapData else { return done(["ok": false, "error": "no bitmap"]) }
+      _ = f.rgba.withUnsafeBytes { memcpy(data, $0.baseAddress!, f.rgba.count) }
+      guard let png = rep.representation(using: .png, properties: [:]) else {
+        return done(["ok": false, "error": "PNG encoding failed"])
+      }
+      do {
+        try png.write(to: URL(fileURLWithPath: path))
+        return done(["ok": true, "path": path, "width": f.width, "height": f.height])
+      } catch {
+        return done(["ok": false, "error": "\(error)"])
+      }
+    }
     let cfg = WKSnapshotConfiguration()
     cfg.rect = web.bounds
     web.takeSnapshot(with: cfg) { image, error in

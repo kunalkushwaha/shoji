@@ -88,7 +88,31 @@ placement. Probed: create `a=T` → OK, edit a 400×50 band → OK; synchronized
 (row-by-row diff of successive snapshots) inside `?2026`. On the animated test page:
 1 full frame + 185 partial, 29 fps, average band 369 of 1258 rows.
 
-## 7. From the literature (sourced brief, 2026-11-27)
+## 7. Frames from CoreAnimation, not `takeSnapshot` (3D transforms)
+
+A slide with five planes exploded in 3D (`preserve-3d` + `translateZ`) showed one plane
+in shoji and all five in Safari. `WKWebView.takeSnapshot` paints the page in software in
+the web process and flattens 3D: each layer's transform is cut down to 2D, so `translateZ`
+does nothing and the children of a `preserve-3d` element land on top of each other, last
+in DOM order on top. Tested on 2026-12-04 (macOS 26.2, spikes in `/tmp`, not kept):
+
+| route | result |
+|---|---|
+| `takeSnapshot`, also with the `RemoteSnapshottingEnabled` feature | flat |
+| ScreenCaptureKit | needs Screen Recording; a CLI from a terminal is refused without a prompt |
+| `CGWindowListCreateImage` | gone from the macOS 15+ SDK |
+| WebKit's `_windowSnapshotInRect:withOptions:` (window-server capture) | blank, off-screen or on, even for a visible window |
+| **`CARenderer` on the mirrored layer tree** | **correct 3D**, 7 ms at 1280×800, 12 ms at Retina |
+
+WebKit on this macOS uses UI-side compositing: the page's layers are real `CALayer`s in
+shoji's process (`WKCompositingLayer`, `CATransformLayer` with the `translateZ` in `m43`,
+IOSurface contents). `CARenderer` (public, Metal) draws that tree with the real
+compositor — no permission, nothing on screen. `LayerCapture.swift` copies the tree
+(a layer in a window can't be scaled in place; the copy takes presentation values, so
+mid-animation state is captured) and renders it into a texture; the rows come out
+bottom-up and are flipped. `takeSnapshot` stays as the fallback without Metal.
+
+## 8. From the literature (sourced brief, 2026-11-27)
 
 - **Ghostty v1.4.0** (source): media `t=d/f/t/s` all enabled; `t=t` only under the temp dir
   with `tty-graphics-protocol` in the path; `t=s` uses `shm_open` then always unlinks;
