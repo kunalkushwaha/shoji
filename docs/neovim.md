@@ -7,8 +7,31 @@ and moves with the window like text. You need:
 
 - a terminal with the kitty graphics protocol and unicode placeholders (Ghostty, kitty);
 - a Neovim with `nvim_ui_send` (it writes raw escape sequences to the terminal);
-- a small Lua plugin that does the editor side, as described below. No ready-made plugin
-  is published yet; `tests/embed_test.py` plays the same role and is a working reference.
+- the editor side: `nvim/lua/shoji.lua` in this repo (below). The rest of this page is
+  the protocol it speaks, for writing your own; `tests/embed_test.py` plays the same role.
+
+## The Lua module
+
+```lua
+vim.opt.runtimepath:append("/path/to/shoji/nvim")
+local shoji = require("shoji")
+shoji.setup({})                                  -- :Shoji <url or file>, the autocommands, typing
+shoji.open("https://example.com")                -- a page in a new buffer
+shoji.open(path, { file = path })                -- a local file (HTML, SVG, PNG…) in a new buffer: offline, reloads on change
+shoji.attach(buf, path, { file = path })         -- a local HTML file in `buf`: offline, reloads on change
+shoji.detach(buf)                                -- back to a plain buffer
+```
+
+`setup` options: `bin` (the shoji binary; default: on `PATH`, else this checkout's release
+build), `editor_win` (function returning the window `open` should use), `close` (what `q`
+does; default deletes the buffer), `file_hint` (extra window-bar text for a local file's
+page), `cell_size` (function returning the cell's width and height in pixels), `command`
+(`false`: no `:Shoji`). The page's buffer has filetype `shoji`, and `b:shoji` holds its
+`--name` for `shoji ctl`.
+
+In a page: keys go to it only while a text field in it has focus (`Esc` leaves the field,
+`i` forces typing); otherwise `j`/`k` scroll, `Ctrl+D`/`Ctrl+U` a screen, `gg`/`G`, `r`
+reload, `b`/`f` back/forward, `o` new address, `q` close.
 
 ## Starting it
 
