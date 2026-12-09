@@ -76,7 +76,7 @@ let arguments = Arguments(argv)
 func flag(_ name: String) -> Bool { arguments.flags.contains(name) }
 func option(_ name: String) -> String? { arguments.options[name] }
 
-let version = "0.3.1"
+let version = "0.4.0"
 if flag("--version") { print("shoji \(version)"); exit(0) }
 if flag("--help") {
   print("""
