@@ -251,6 +251,23 @@ try:
     ctl("screenshot", shot, name=STRICT)
     check("resize: screenshots follow", png_size(shot) == (375, 812), png_size(shot))
 
+    # scroll replies when the page has moved, and doesn't wait for a move that won't come
+    inner = os.path.join(tmp, "inner.html")
+    with open(inner, "w") as f:
+        f.write("<title>Inner</title><body style='height:3000px;margin:0'><div id='s' style='position:fixed;inset:0;overflow:auto'>"
+                "<div style='height:5000px'>inner</div></div>")
+    ctl("open", inner, name=STRICT)
+    r = ctl("scroll", "400", raw=True, name=STRICT)
+    v = ctl("eval", "s.scrollTop", raw=True, name=STRICT).get("result")
+    check("scroll: the wheel moves the scrolling element under it", 300 <= (v or 0) <= 500 and r.get("scrollY") == 0, (r, v))
+    fixed = os.path.join(tmp, "fixed.html")
+    with open(fixed, "w") as f:
+        f.write("<title>Fixed</title><body style='height:3000px'><script>addEventListener('wheel', e => e.preventDefault(), {passive: false})</script>")
+    ctl("open", fixed, name=STRICT)
+    t = time.time()
+    r = ctl("scroll", "400", raw=True, name=STRICT)
+    check("scroll: a page that cancels the wheel is answered at once", r.get("scrollY") == 0 and time.time() - t < 3, (r, time.time() - t))
+
     # a client that leaves before its reply: the reply must not reach the next client
     import socket
     path = os.path.join(tempfile.gettempdir(), "shoji-%s.sock" % STRICT)

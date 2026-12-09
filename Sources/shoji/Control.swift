@@ -153,8 +153,15 @@ final class Controller {
       } else {
         let pages = req["pages"] as? Double
         let dy = req["dy"] as? Double ?? (pages.map { $0 * b.web.bounds.height * 0.9 } ?? b.web.bounds.height * 0.9)
-        b.scroll(by: dy)
-        settle(req, 0.25) { self.status(reply) }
+        // reply once the page has moved, not after a fixed moment: on a slow or
+        // just-started machine the first wheel turn can take seconds to show in the
+        // page's position, and the reply then said the page hadn't moved
+        b.evalHelper("return __shoji.moves(dy)", ["dy": dy]) { v, _ in
+          let before = Controller.numbers(v)
+          b.scroll(by: dy)
+          guard before.count == 5, before[3] == 0 else { return self.settle(req, 0.25) { self.status(reply) } }
+          self.waitForScroll(before, until: Date().addingTimeInterval(6)) { self.status(reply) }
+        }
       }
     case "type":
       guard let text = req["text"] as? String else { return reply(err("type needs text")) }
@@ -283,6 +290,29 @@ final class Controller {
       if v as? Bool == true { return reply(["ok": true]) }
       if Date() > deadline { return reply(err("timed out waiting for \(selector)")) }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.waitFor(selector: selector, until: deadline, reply) }
+    }
+  }
+
+  private static func numbers(_ v: Any?) -> [Double] {
+    (v as? [Any] ?? []).compactMap { ($0 as? NSNumber)?.doubleValue }
+  }
+
+  /// After a wheel turn: done when something scrolled. When the page has taken the wheel
+  /// event and nothing scrolls, done a moment later if nothing was going to (the window
+  /// had no room to move, or the page cancelled the event); otherwise the scroll is still
+  /// on its way, until the deadline.
+  private func waitForScroll(_ before: [Double], until deadline: Date, wheelAt: Date? = nil, _ done: @escaping () -> Void) {
+    browser.evalHelper("return __shoji.moves(0)") { v, _ in
+      let now = Controller.numbers(v)
+      guard now.count == 5, Date() < deadline else { return done() }
+      if now[1] != before[1] { return DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: done) }
+      var seen = wheelAt
+      if now[0] != before[0] {
+        seen = seen ?? Date()
+        let nothingToCome = before[4] == 0 || now[2] != before[2]
+        if nothingToCome && Date().timeIntervalSince(seen!) > 0.3 { return done() }
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { self.waitForScroll(before, until: deadline, wheelAt: seen, done) }
     }
   }
 

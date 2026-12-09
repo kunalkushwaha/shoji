@@ -331,6 +331,22 @@ let helperScript = """
     return { what: describe(e), selected: txt(o.text) };
   };
 
+  // How `ctl scroll` knows its turn of the wheel has arrived: the wheel events this page
+  // has taken, the scrolls that followed (the window's or any element's), the wheel events
+  // the page cancelled (it scrolls by its own means, or not at all), whether a frame sits
+  // at the middle of the view (a wheel turn there goes to the frame's own page, which this
+  // script doesn't see), and whether the window has room to move by dy.
+  S.wheels = 0; S.scrolls = 0; S.cancelled = 0;
+  addEventListener('wheel', e => { S.wheels++; setTimeout(() => { if (e.defaultPrevented) S.cancelled++; }, 0); }, { capture: true, passive: true });
+  addEventListener('scroll', () => { S.scrolls++; }, { capture: true, passive: true });
+  S.moves = dy => {
+    const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    const root = document.documentElement;
+    const locked = [root, document.body].some(x => x && getComputedStyle(x).overflowY === 'hidden');
+    const room = !locked && (dy > 0 ? scrollY + innerHeight < root.scrollHeight - 1 : dy < 0 && scrollY > 0);
+    return [S.wheels, S.scrolls, S.cancelled, e && /^I?FRAME$/.test(e.tagName) ? 1 : 0, room ? 1 : 0];
+  };
+
   // Is a checkbox/radio in the wanted state already? (then check/uncheck does nothing)
   S.checked = spec => !!S.find(spec).checked;
 })();
