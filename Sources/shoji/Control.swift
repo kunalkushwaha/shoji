@@ -166,13 +166,17 @@ final class Controller {
       }
     case "type":
       guard let text = req["text"] as? String else { return reply(err("type needs text")) }
-      b.typeText(text)
-      settle(req) { reply(["ok": true]) }
+      // one key down and one up for each character (text that isn't ASCII is inserted whole)
+      let events = text.unicodeScalars.allSatisfy({ $0.isASCII }) ? text.count * 2 : 0
+      keys(events, { b.typeText(text) }) { self.settle(req) { reply(["ok": true]) } }
     case "key":
       guard let k = keyNamed(req["key"] as? String ?? "") else { return reply(err("unknown key \(req["key"] ?? "")")) }
       let phase: KeyPhase = ["down": .down, "up": .up][req["action"] as? String ?? ""] ?? .press
-      guard b.key(k, phase: phase) else { return reply(err("can't hold \(req["key"] ?? "") down: one character or a named key")) }
-      settle(req) { reply(["ok": true]) }
+      var held = true
+      keys(phase == .press ? 2 : 1, { held = b.key(k, phase: phase) }) {
+        guard held else { return reply(err("can't hold \(req["key"] ?? "") down: one character or a named key")) }
+        self.settle(req) { reply(["ok": true]) }
+      }
     case "sound":
       b.muted = !(req["on"] as? Bool ?? true)
       reply(["ok": true, "muted": b.muted])
@@ -314,6 +318,30 @@ final class Controller {
         if nothingToCome && Date().timeIntervalSince(seen!) > 0.3 { return done() }
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { self.waitForScroll(before, until: deadline, wheelAt: seen, done) }
+    }
+  }
+
+  /// Send keys, and go on once the page has had them. WebKit hands key events to the page
+  /// one at a time, so on a slow machine the last of a typed line can still be on its way
+  /// when the next command reads the field. Done when the page has seen `events` more key
+  /// events, when it is a new page, or when none has arrived for half a second (keys that
+  /// went nowhere: nothing focused).
+  private func keys(_ events: Int, _ send: @escaping () -> Void, _ done: @escaping () -> Void) {
+    browser.evalHelper("return __shoji.keys") { v, _ in
+      send()
+      guard events > 0, let start = (v as? NSNumber)?.intValue else { return done() }
+      self.waitForKeys(from: start, target: start + events, last: start, lastChange: Date(), until: Date().addingTimeInterval(5), done)
+    }
+  }
+
+  private func waitForKeys(from start: Int, target: Int, last: Int, lastChange: Date, until deadline: Date, _ done: @escaping () -> Void) {
+    browser.evalHelper("return __shoji.keys") { v, _ in
+      guard let n = (v as? NSNumber)?.intValue, n >= start, n < target, Date() < deadline else { return done() }
+      let changed = n != last ? Date() : lastChange
+      if Date().timeIntervalSince(changed) > 0.5 { return done() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+        self.waitForKeys(from: start, target: target, last: n, lastChange: changed, until: deadline, done)
+      }
     }
   }
 

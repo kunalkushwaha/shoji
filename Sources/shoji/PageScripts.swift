@@ -357,6 +357,9 @@ let helperScript = """
   S.wheels = 0; S.scrolls = 0; S.cancelled = 0;
   addEventListener('wheel', e => { S.wheels++; setTimeout(() => { if (e.defaultPrevented) S.cancelled++; }, 0); }, { capture: true, passive: true });
   addEventListener('scroll', () => { S.scrolls++; }, { capture: true, passive: true });
+  // key events the page has had (ctl type and key reply once theirs have arrived)
+  S.keys = 0;
+  for (const t of ['keydown', 'keyup']) addEventListener(t, () => { S.keys++; }, { capture: true, passive: true });
   S.moves = dy => {
     const e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     const root = document.documentElement;
