@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shoji — a real web browser in your terminal</title>
+<meta name="description" content="shoji draws live web pages in your terminal with WebKit: no Chrome. Browse in Ghostty, kitty or WezTerm, let coding agents drive it from the shell, or open pages inside Neovim.">
+<meta property="og:title" content="shoji — a real web browser in your terminal">
+<meta property="og:description" content="Live web pages in your terminal, drawn by WebKit. No Chrome. Drivable by coding agents.">
+<meta property="og:image" content="https://kunalkushwaha.github.io/shoji/screenshot.jpg">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23f4efe4'/%3E%3Cpath d='M4 4h24v24H4z M12 4v24 M20 4v24 M4 12h24 M4 20h24' fill='none' stroke='%235b4636' stroke-width='2.4'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f4efe4; --paper-2: #ebe4d4; --ink: #1d1a16; --soft: #5e564b; --wood: #5b4636;
+    --line: #d5cbb6; --kaki: #b5472f; --code-bg: #1d1a16; --code-ink: #efe8d8; --code-dim: #a39a88;
+    --screen: rgba(250, 245, 232, .86);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #16140f; --paper-2: #1f1c16; --ink: #efe8d8; --soft: #b0a691; --wood: #8a6f55;
+      --line: #37322a; --kaki: #e58a6c; --code-bg: #0e0d0a; --code-ink: #efe8d8; --code-dim: #8f8675;
+      --screen: rgba(233, 223, 200, .84);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 17px/1.6 "Avenir Next", "Segoe UI", system-ui, -apple-system, "Hiragino Sans", sans-serif;
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+  a { color: var(--kaki); text-underline-offset: 3px; }
+  code, pre, kbd { font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+
+  header.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .mark { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .02em; color: var(--ink); text-decoration: none; }
+  .mark svg { width: 26px; height: 26px; }
+  nav a { margin-left: 22px; color: var(--soft); text-decoration: none; font-size: 15px; }
+  nav a:hover { color: var(--ink); }
+
+  .hero { padding: 56px 0 34px; text-align: center; position: relative; }
+  .kanji {
+    font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Songti SC", serif;
+    font-size: 21px; color: var(--wood); letter-spacing: .5em; margin: 0 0 14px .5em;
+  }
+  h1 { font-size: clamp(38px, 6.4vw, 68px); line-height: 1.06; margin: 0 auto 20px; max-width: 14ch; letter-spacing: -.025em; font-weight: 650; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--kaki); }
+  .lede { font-size: clamp(18px, 2.1vw, 21px); color: var(--soft); max-width: 40em; margin: 0 auto 28px; text-wrap: pretty; }
+  .cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 20px; border-radius: 7px; text-decoration: none; font-weight: 600; font-size: 16px; border: 1.5px solid var(--ink); }
+  .btn.solid { background: var(--ink); color: var(--paper); }
+  .btn.ghost { color: var(--ink); }
+  .btn:hover { border-color: var(--kaki); }
+  .btn.solid:hover { background: var(--kaki); color: #fff; }
+
+  /* the screen: two paper panels slide apart and the page shows through */
+  .frame {
+    position: relative; margin: 46px auto 0; max-width: 980px; border: 9px solid var(--wood); border-radius: 4px;
+    overflow: hidden; background: #111; box-shadow: 0 30px 70px -30px rgba(40, 25, 10, .55); aspect-ratio: 1800 / 1235;
+  }
+  .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .panel {
+    position: absolute; top: 0; bottom: 0; width: 50%; background-color: var(--screen);
+    -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+    background-image:
+      linear-gradient(90deg, var(--wood) 0 5px, transparent 5px calc(100% - 5px), var(--wood) calc(100% - 5px)),
+      repeating-linear-gradient(90deg, transparent 0 calc(25% - 1.5px), var(--wood) calc(25% - 1.5px) calc(25% + 1.5px), transparent calc(25% + 1.5px) 25%),
+      repeating-linear-gradient(0deg, transparent 0 calc(16.666% - 1.5px), var(--wood) calc(16.666% - 1.5px) calc(16.666% + 1.5px), transparent calc(16.666% + 1.5px) 16.666%);
+    transition: transform 1.5s cubic-bezier(.6, .05, .2, 1); cursor: pointer;
+  }
+  .panel.l { left: 0; } .panel.r { right: 0; }
+  .frame.open .panel.l { transform: translateX(-94%); }
+  .frame.open .panel.r { transform: translateX(94%); }
+  @media (prefers-reduced-motion: reduce) { .panel { transition: none; } html { scroll-behavior: auto; } }
+  .frame-note { text-align: center; color: var(--soft); font-size: 14px; margin: 14px 0 0; }
+
+  section { padding: 76px 0 0; }
+  h2 { font-size: clamp(27px, 3.6vw, 38px); line-height: 1.15; letter-spacing: -.02em; margin: 0 0 12px; font-weight: 650; text-wrap: balance; }
+  .sub { color: var(--soft); max-width: 44em; margin: 0 0 30px; text-wrap: pretty; }
+  .eyebrow { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--kaki); font-weight: 700; margin: 0 0 10px; }
+
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; border: 1.5px solid var(--wood); border-radius: 4px; }
+  .three > div { padding: 26px 24px 24px; border-left: 1.5px solid var(--wood); }
+  .three > div:first-child { border-left: 0; }
+  .three h3 { margin: 0 0 8px; font-size: 19px; }
+  .three p { margin: 0 0 14px; color: var(--soft); font-size: 15.5px; }
+  .three code { display: block; font-size: 13.5px; background: var(--paper-2); padding: 9px 11px; border-radius: 5px; overflow-x: auto; white-space: nowrap; }
+
+  .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 44px; align-items: start; }
+  .points { list-style: none; padding: 0; margin: 0; }
+  .points li { padding: 13px 0; border-top: 1px solid var(--line); font-size: 16px; color: var(--soft); }
+  .points li:last-child { border-bottom: 1px solid var(--line); }
+  .points b { color: var(--ink); font-weight: 600; }
+  pre.term {
+    margin: 0; background: var(--code-bg); color: var(--code-ink); border-radius: 9px; padding: 20px 22px; font-size: 13.5px;
+    line-height: 1.62; overflow-x: auto; border: 1px solid var(--line);
+  }
+  pre.term .p { color: var(--kaki); } pre.term .o { color: var(--code-dim); } pre.term .id { color: #e0b35c; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 16px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 13px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--soft); font-weight: 600; }
+  td.s { font-weight: 700; white-space: nowrap; } td.c { color: var(--soft); white-space: nowrap; }
+  .tables { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; }
+  .tables h3 { margin: 0 0 4px; font-size: 17px; } .tables small { color: var(--soft); }
+  .fine { color: var(--soft); font-size: 14.5px; margin-top: 18px; }
+
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1.5px solid var(--wood); border-radius: 4px; }
+  .pair > div { padding: 26px 26px 24px; } .pair > div + div { border-left: 1.5px solid var(--wood); }
+  .pair h3 { margin: 0 0 8px; font-size: 19px; } .pair p { margin: 0; color: var(--soft); font-size: 15.5px; }
+
+  .install { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { background: var(--code-bg); border-radius: 9px; border: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; }
+  .card header { display: flex; justify-content: space-between; align-items: center; padding: 11px 16px; color: var(--code-ink); font-size: 14px; font-weight: 600; border-bottom: 1px solid #2c2822; }
+  .card header span { color: var(--code-dim); font-weight: 400; margin: 0 auto 0 10px; }
+  .card pre { margin: 0; padding: 15px 16px 17px; color: var(--code-ink); font-size: 13px; line-height: 1.65; overflow-x: auto; flex: 1; }
+  .copy { background: none; border: 1px solid #4a4439; color: var(--code-dim); font: inherit; font-size: 12px; font-weight: 500; padding: 3px 10px; border-radius: 5px; cursor: pointer; }
+  .copy:hover { color: var(--code-ink); border-color: var(--code-dim); }
+  .needs { color: var(--soft); font-size: 15px; margin: 20px 0 0; }
+
+  footer { margin-top: 90px; border-top: 1.5px solid var(--wood); padding: 26px 0 44px; color: var(--soft); font-size: 14.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  footer a { color: var(--soft); margin-left: 18px; } footer a:first-child { margin-left: 0; }
+
+  @media (max-width: 820px) {
+    .three, .split, .tables, .pair, .install { grid-template-columns: 1fr; }
+    .three > div { border-left: 0; border-top: 1.5px solid var(--wood); } .three > div:first-child { border-top: 0; }
+    .pair > div + div { border-left: 0; border-top: 1.5px solid var(--wood); }
+    nav a.hide { display: none; } .frame { border-width: 6px; } section { padding-top: 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="mark" href="#">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 4h24v24H4z M12 4v24 M20 4v24 M4 12h24 M4 20h24" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
+      shoji
+    </a>
+    <nav>
+      <a class="hide" href="#agents">For agents</a>
+      <a class="hide" href="#light">How light</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/kunalkushwaha/shoji">GitHub</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <p class="kanji">障子</p>
+    <h1>A real web browser in your <em>terminal</em></h1>
+    <p class="lede">Live pages drawn by WebKit, with no Chrome behind them. Click, scroll and type in Ghostty, kitty or WezTerm; let a coding agent drive the same browser from the shell.</p>
+    <div class="cta">
+      <a class="btn solid" href="#install">Install</a>
+      <a class="btn ghost" href="https://github.com/kunalkushwaha/shoji">Source on GitHub</a>
+    </div>
+
+    <div class="frame" id="frame" title="Slide the screen">
+      <img src="screenshot.jpg" width="1800" height="1235" alt="shoji running in the Ghostty terminal, showing Wikipedia's article on shoji screens with a top bar for back, forward, reload and the address">
+      <div class="panel l"></div><div class="panel r"></div>
+    </div>
+    <p class="frame-note">A <em>shoji</em> is the paper screen in a wooden frame: the world outside shows through it. Here, web pages show through your terminal.</p>
+  </div>
+
+  <section id="ways">
+    <p class="eyebrow">One browser, three ways in</p>
+    <h2>For you, for your agent, for your editor</h2>
+    <p class="sub">The page is live in all three: scripts and animations run, and frames are sent only when something on the page changes.</p>
+    <div class="three">
+      <div>
+        <h3>In the terminal</h3>
+        <p>Mouse and keyboard go to the page. <kbd>Ctrl+L</kbd> for an address or a search, <kbd>Ctrl+Q</kbd> to leave.</p>
+        <code>shoji https://example.com</code>
+      </div>
+      <div>
+        <h3>From the shell</h3>
+        <p>A headless browser that starts on first use and answers plain commands. Made for coding agents.</p>
+        <code>shoji ctl open ./report.html</code>
+      </div>
+      <div>
+        <h3>Inside Neovim</h3>
+        <p>A live page in a window next to your code. An agent can drive the very page you are looking at.</p>
+        <code>:Shoji http://localhost:3000</code>
+      </div>
+    </div>
+  </section>
+
+  <section id="agents">
+    <p class="eyebrow">For coding agents</p>
+    <h2>The page as a short list, not a screenshot</h2>
+    <div class="split">
+      <div>
+        <p class="sub" style="margin-bottom:18px">An agent that writes a page should look at it. <code>shoji ctl</code> gives it the page as text with ids to act on, so checking its own work costs a few hundred tokens.</p>
+        <ul class="points">
+          <li><b>Targets by id, visible text or CSS selector.</b> Clicks and keys are real, trusted events.</li>
+          <li><b><code>errors</code> in one call:</b> exceptions, <code>console.error</code>, failed and 4xx/5xx requests.</li>
+          <li><b>No Node, no Playwright, no driver.</b> One binary and the shell.</li>
+          <li><b><code>resize 375 812</code></b> to check a phone layout; <code>screenshot --full</code> when it needs to see.</li>
+          <li><b>Recovers by itself:</b> a crashed page is loaded again and the error log says so.</li>
+        </ul>
+      </div>
+<pre class="term"><span class="p">$</span> shoji ctl --offline open ./signup.html
+<span class="o">Sign up
+file:///work/signup.html
+scroll 0 of 800</span>
+
+<span class="p">$</span> shoji ctl snapshot --view
+<span class="o">heading "Create your account" level=1
+textbox "Email" <span class="id">[e1]</span> value=""
+textbox "Password" <span class="id">[e2]</span> value=""
+checkbox "Send me updates" <span class="id">[e3]</span>
+button "Sign up" <span class="id">[e4]</span></span>
+
+<span class="p">$</span> shoji ctl fill e1 "ada@example.com"
+<span class="o">filled textbox = "ada@example.com"</span>
+<span class="p">$</span> shoji ctl click "Sign up"
+<span class="o">clicked button "Sign up"</span>
+<span class="p">$</span> shoji ctl errors
+<span class="o">  1.42s ERROR ReferenceError: Can't find variable: validate
+          (signup.js:18:9)</span></pre>
+    </div>
+  </section>
+
+  <section id="light">
+    <p class="eyebrow">How light is it</p>
+    <h2>The engine is already on your Mac</h2>
+    <p class="sub">On macOS, WebKit is part of the system, so shoji ships no browser at all. Measured next to headless Chrome, the engine other terminal browsers run on, with the same pages and viewport.</p>
+    <div class="tables">
+      <div>
+        <h3>macOS <small>· Apple Silicon</small></h3>
+        <table>
+          <tr><th></th><th>shoji</th><th>headless Chrome</th></tr>
+          <tr><td>Memory, tiny page</td><td class="s">77 MB</td><td class="c">267 MB</td></tr>
+          <tr><td>Memory, Wikipedia article</td><td class="s">218 MB</td><td class="c">351 MB</td></tr>
+          <tr><td>Processes</td><td class="s">4</td><td class="c">12</td></tr>
+          <tr><td>On disk</td><td class="s">0.4 MB</td><td class="c">1.5 GB</td></tr>
+        </table>
+      </div>
+      <div>
+        <h3>Linux <small>· in a container, x86_64</small></h3>
+        <table>
+          <tr><th></th><th>shoji</th><th>headless Chromium</th></tr>
+          <tr><td>Memory, tiny page</td><td class="s">340 MB</td><td class="c">411 MB</td></tr>
+          <tr><td>Memory, Wikipedia article</td><td class="s">450 MB</td><td class="c">479 MB</td></tr>
+          <tr><td>Processes</td><td class="s">3</td><td class="c">9</td></tr>
+          <tr><td>Container image</td><td class="s">755 MB</td><td class="c">961 MB</td></tr>
+        </table>
+      </div>
+    </div>
+    <p class="fine">An idle static page costs 0.9% of one core on macOS; an animated one is drawn at 30 fps. Linux draws in software inside a container, so the gap is smaller there. Method and caveats: <a href="https://github.com/kunalkushwaha/shoji/blob/main/docs/performance.md">docs/performance.md</a>.</p>
+  </section>
+
+  <section id="private">
+    <p class="eyebrow">Private by default</p>
+    <h2>Nothing kept, nothing sent</h2>
+    <div class="pair" style="margin-top:26px">
+      <div>
+        <h3>Nothing is stored between runs</h3>
+        <p>No history, no cookies, no cache on disk. Each start is a clean browser.</p>
+      </div>
+      <div>
+        <h3><code>--offline</code> blocks everything remote</h3>
+        <p>WebKit itself refuses every request that is not a local file, so local reports and prototypes cannot phone home. Blocked requests show up in <code>errors</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <p class="eyebrow">Install</p>
+    <h2>One small binary</h2>
+    <p class="sub">Version 0.4.0. For browsing you need a terminal that speaks the kitty graphics protocol: Ghostty, kitty or WezTerm. <code>shoji ctl</code> works in any shell.</p>
+    <div class="install">
+      <div class="card">
+        <header>macOS 13+ <span>universal</span><button class="copy">Copy</button></header>
+<pre>gh release download --repo kunalkushwaha/shoji \
+  --pattern '*macos-universal.tar.gz'
+tar -xzf shoji-*-macos-universal.tar.gz
+install shoji-*/shoji ~/.local/bin/</pre>
+      </div>
+      <div class="card">
+        <header>From source <span>Xcode's Swift</span><button class="copy">Copy</button></header>
+<pre>git clone https://github.com/kunalkushwaha/shoji
+cd shoji && swift build -c release
+ln -s "$PWD/.build/release/shoji" ~/.local/bin/shoji</pre>
+      </div>
+      <div class="card">
+        <header>Debian testing / sid, Arch <span>x86_64</span><button class="copy">Copy</button></header>
+<pre>gh release download --repo kunalkushwaha/shoji \
+  --pattern 'shoji_*_amd64.deb'
+sudo apt install ./shoji_*_amd64.deb
+# Arch: --pattern 'shoji-*-x86_64.pkg.tar.zst'
+#       sudo pacman -U shoji-*-x86_64.pkg.tar.zst</pre>
+      </div>
+      <div class="card">
+        <header>Docker <span>any Linux, x86_64 or arm64</span><button class="copy">Copy</button></header>
+<pre>git clone https://github.com/kunalkushwaha/shoji
+docker build -t shoji shoji
+docker run -d --name shoji shoji
+docker exec shoji shoji ctl open https://example.com</pre>
+      </div>
+    </div>
+    <p class="needs">Linux runs on WPE WebKit 2.54+, which Debian testing and Arch package; on Ubuntu, Fedora and Debian 13 use the Docker image. The macOS binary is not signed yet.</p>
+  </section>
+
+  <footer>
+    <span>shoji · Apache-2.0</span>
+    <span>
+      <a href="https://github.com/kunalkushwaha/shoji">GitHub</a>
+      <a href="https://github.com/kunalkushwaha/shoji/releases">Releases</a>
+      <a href="https://github.com/kunalkushwaha/shoji#readme">Docs</a>
+    </span>
+  </footer>
+</div>
+<script>
+  // the screen slides open once, and again when clicked
+  const frame = document.getElementById('frame');
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) frame.classList.add('open'); else setTimeout(() => frame.classList.add('open'), 500);
+  frame.addEventListener('click', () => frame.classList.toggle('open'));
+  for (const b of document.querySelectorAll('.copy')) {
+    b.addEventListener('click', () => {
+      const text = b.closest('.card').querySelector('pre').textContent.replace(/\\\n\s*/g, '');
+      navigator.clipboard.writeText(text).then(() => { b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1400); });
+    });
+  }
+</script>
+</body>
+</html>

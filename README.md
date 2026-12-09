@@ -2,6 +2,8 @@
 
 **A real web browser in your terminal, drawn by WebKit — no Chrome.**
 
+Site: <https://kunalkushwaha.github.io/shoji/> (its source is `site/`; `gh-pages` is that folder).
+
 *Shoji* (障子) is the translucent paper screen in a wooden frame: the light and the world
 outside show through it. Here, web pages show through your terminal.
 
