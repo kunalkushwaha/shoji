@@ -89,6 +89,8 @@ shoji ctl key w --down · key w --up      # games: hold keys (letters, Space, ar
 shoji ctl resize 375 812                 # the headless view in CSS pixels: check a page at a phone's size
 ```
 
+The snapshot also lists what is made to be clicked without being a link or a button (the
+`<div>` buttons and cards of many apps) as `clickable "…"`.
 A target that is plain words is read as a name first (`fill Title …` is the field called
 Title, not the `<title>` element); `css=…` or `text=…` says which you mean. An option counts
 only for the command it belongs to: anything else after a command is its text

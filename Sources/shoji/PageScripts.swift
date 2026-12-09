@@ -129,7 +129,23 @@ let helperScript = """
     if (/^H[1-6]$/.test(t)) return 'heading';
     if (t === 'IMG') return e.alt ? 'img' : null;
     if (e.isContentEditable && !(e.parentElement && e.parentElement.isContentEditable)) return 'textbox';
-    return null;
+    return S.clickable(e) ? 'clickable' : null;
+  };
+
+  // No role of its own, but made to be clicked (the <div> buttons and cards of many apps):
+  // a click handler in the markup, or the hand cursor — where it starts (children inherit
+  // it), and only on the innermost such element, so a card full of links and buttons lists
+  // those and not itself as well. (Not the tab order: scrolling code blocks are in it too.)
+  const INSIDE = 'a[href],button,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=option]';
+  const WITHIN = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[onclick],[tabindex]';
+  S.clickable = e => {
+    if (!e.tagName || /^(HTML|BODY|LABEL|IFRAME|FRAME)$/.test(e.tagName)) return false;
+    const p = e.parentElement;
+    if (p && p.closest(INSIDE)) return false;               // part of a link or button: that one is listed
+    if (e.hasAttribute('onclick')) return true;
+    if (getComputedStyle(e).cursor !== 'pointer') return false;
+    if (p && getComputedStyle(p).cursor === 'pointer') return false;
+    return !e.querySelector(WITHIN);
   };
 
   S.name = e => {
@@ -225,6 +241,8 @@ let helperScript = """
           continue;
         }
         if (!S.visible(e)) continue;
+        // a clickable with no name and no picture says nothing: leave it out
+        if (r === 'clickable' && !S.name(e) && !e.querySelector('svg, img, canvas')) continue;
         const rect = e.getBoundingClientRect();
         if (opts.view && (rect.bottom < 0 || rect.top > vh)) continue;   // only what's on screen
         total++;

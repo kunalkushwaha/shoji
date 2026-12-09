@@ -251,6 +251,25 @@ try:
     ctl("screenshot", shot, name=STRICT)
     check("resize: screenshots follow", png_size(shot) == (375, 812), png_size(shot))
 
+    # elements made to be clicked that have no role: <div> buttons and cards
+    divs = os.path.join(tmp, "divs.html")
+    with open(divs, "w") as f:
+        f.write("""<!doctype html><title>Divs</title><style>.p { cursor: pointer }</style>
+<div onclick="out.textContent = 'card'">Open card</div>
+<div class="p" id="row"><span>Row <b>one</b></span></div>
+<div class="p"><a href="#x">Inner link</a> and text</div>
+<button class="p"><span class="p">Real button</span></button>
+<label class="p">Name <input></label>
+<pre tabindex="0">code block</pre><div class="p"></div><p id="out"></p>
+<script>row.addEventListener('click', () => out.textContent = 'row')</script>""")
+    ctl("open", divs, name=STRICT)
+    lines = ctl("snapshot", raw=True, name=STRICT)["lines"]
+    kinds = [l.split(" [")[0] for l in lines]
+    check("snapshot lists what is made to be clicked, once each",
+          kinds == ['clickable "Open card"', 'clickable "Row one"', 'link "Inner link"', 'button "Real button"', 'textbox "Name"'], lines)
+    r = ctl("click", "Row one", name=STRICT)
+    check("click a <div> by its text", ctl("text", "#out", name=STRICT) == "row", r)
+
     # scroll replies when the page has moved, and doesn't wait for a move that won't come
     inner = os.path.join(tmp, "inner.html")
     with open(inner, "w") as f:
