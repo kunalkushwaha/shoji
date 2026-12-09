@@ -16,7 +16,7 @@ optdepends=('noto-fonts-cjk: pages in Chinese, Japanese or Korean')
 makedepends=('swift-bin' 'pkgconf')
 options=('!lto' '!debug')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/kunalkushwaha/shoji/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('aff5d0e3426fe92151804c21163878430362d6c77bb44825282304d59cacbed0')
+sha256sums=('e57cbd76bf57a12e291b1a0a341dc7462b925abc14fac4e4d70d646ab5abff06')
 
 build() {
   cd "$pkgname-$pkgver"
