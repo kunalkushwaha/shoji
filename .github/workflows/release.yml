@@ -21,7 +21,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build (universal)
         run: |
           swift build -c release --arch arm64 --arch x86_64
@@ -32,7 +32,7 @@ jobs:
           cp "$bin" README.md LICENSE NOTICE "dist/shoji-$version/"
           tar -czf "dist/shoji-$version-macos-universal.tar.gz" -C dist "shoji-$version"
           rm -rf "dist/shoji-$version"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*
@@ -48,9 +48,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: scripts/dist-linux.sh ${{ matrix.targets }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
           path: |
@@ -64,7 +64,7 @@ jobs:
     needs: [macos, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
