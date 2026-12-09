@@ -1,0 +1,44 @@
+# Every push and pull request: build shoji and run the four test suites, on macOS and on
+# Linux (the Docker image, x86_64 and arm64).
+name: CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "**.md"]
+  pull_request:
+    paths-ignore: ["site/**", "**.md"]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release
+      - name: Tests
+        run: |
+          failed=""
+          for t in agent more terminal embed; do
+            echo "::group::${t}_test"
+            python3 -I tests/${t}_test.py "$PWD/.build/release/shoji" || failed="$failed $t"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "failed:$failed"; exit 1; }
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t shoji .
+      - run: scripts/test-linux.sh shoji

@@ -1,0 +1,79 @@
+# A tag v<version>: build every package and put them on a draft release (write the notes,
+# then publish it). Run by hand (workflow_dispatch) it only builds: the packages are the
+# run's artifacts.
+#
+#   macOS    shoji-<ver>-macos-universal.tar.gz               (Apple Silicon + Intel)
+#   Linux    tarball and .deb for x86_64 and arm64; the Arch package for x86_64
+#            (scripts/dist-linux.sh, each built in Docker against that distro's libraries)
+#
+# After the tag: packaging/arch/PKGBUILD's sha256sums is the tag's source tarball, which
+# only exists once the tag is pushed; update it in a commit after the release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build (universal)
+        run: |
+          swift build -c release --arch arm64 --arch x86_64
+          version=$(sed -n 's/^let version = "\(.*\)"/\1/p' Sources/shoji/main.swift)
+          bin=$(find .build -type f -path '*Products/Release/shoji' | head -1)
+          lipo -archs "$bin"
+          mkdir -p "dist/shoji-$version"
+          cp "$bin" README.md LICENSE NOTICE "dist/shoji-$version/"
+          tar -czf "dist/shoji-$version-macos-universal.tar.gz" -C dist "shoji-$version"
+          rm -rf "dist/shoji-$version"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, targets: "tar deb arch", name: linux-x86_64 }
+          - { runner: ubuntu-24.04-arm, targets: "tar deb", name: linux-arm64 }   # Arch itself is x86_64 only
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/dist-linux.sh ${{ matrix.targets }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Draft release with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          ls -la
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "shoji ${GITHUB_REF_NAME#v}" --generate-notes ./*
