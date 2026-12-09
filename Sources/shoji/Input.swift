@@ -28,6 +28,18 @@ enum InputEvent { case key(Key), mouse(Mouse), reply(String), textAreaPixels(wid
 struct InputParser {
   private var pending: [UInt8] = []
 
+  /// A lone ESC is waiting: the Escape key, or the start of a sequence whose rest is still
+  /// on its way (reads split anywhere: over SSH, in a burst of mouse reports). The caller
+  /// gives the rest a moment, then calls flushEscape().
+  var escapePending: Bool { pending == [0x1b] }
+
+  /// Nothing followed the ESC: it was the Escape key.
+  mutating func flushEscape() -> [InputEvent] {
+    guard escapePending else { return [] }
+    pending = []
+    return [.key(.escape)]
+  }
+
   mutating func feed(_ bytes: [UInt8]) -> [InputEvent] {
     pending += bytes
     var out: [InputEvent] = []
@@ -40,8 +52,9 @@ struct InputParser {
       let b = pending[i]
       if b == 0x1b {
         flushText()
-        // lone ESC at the end of a read = the Escape key
-        if i + 1 >= pending.count { out.append(.key(.escape)); i += 1; continue }
+        // ESC at the end of a read: Escape, or a sequence cut in two (it used to count as
+        // Escape at once, and the rest of a mouse report was then typed into the page)
+        if i + 1 >= pending.count { break }
         let kind = pending[i + 1]
         if kind == UInt8(ascii: "_") || kind == UInt8(ascii: "P") || kind == UInt8(ascii: "]") {
           // a terminal reply (kitty graphics, DCS, OSC): skip to its terminator

@@ -5,6 +5,19 @@ import Foundation
 import CShojiWPE
 #endif
 
+/// The terminal cells a character takes: 2 for East Asian wide and fullwidth characters
+/// and emoji, 1 for the rest.
+func cells(_ c: Character) -> Int {
+  guard let u = c.unicodeScalars.first?.value else { return 0 }
+  switch u {
+  case 0x1100...0x115F, 0x2E80...0x303E, 0x3041...0x33FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xA000...0xA4CF,
+       0xAC00...0xD7A3, 0xF900...0xFAFF, 0xFE30...0xFE4F, 0xFF00...0xFF60, 0xFFE0...0xFFE6,
+       0x1F300...0x1F64F, 0x1F680...0x1F6FF, 0x1F900...0x1FAFF, 0x20000...0x3FFFD: return 2
+  default: return 1
+  }
+}
+func cells(_ s: String) -> Int { s.reduce(0) { $0 + cells($1) } }
+
 final class Terminal {
   let fd: Int32
   private var saved = termios()
@@ -85,10 +98,21 @@ final class Terminal {
   func bar(_ text: String, editing: Bool, loading: Bool, offline: Bool) {
     let buttons = " ◀  ▶  \(loading ? "✕" : "⟳")  "
     let tag = offline ? " offline " : ""
-    let room = max(0, cols - buttons.count - tag.count - 1)
-    var body = text
-    if body.count > room { body = String(body.prefix(max(0, room - 1))) + "…" }
-    body += String(repeating: " ", count: max(0, room - body.count))
+    // measured in cells, not characters: a Japanese title is twice as wide as its length
+    let room = max(0, cols - cells(buttons) - cells(tag) - 1)
+    let shown = String(text.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }.map(Character.init))
+    var body = shown
+    if cells(shown) > room {
+      // what doesn't fit is cut from the end — from the start while typing, so the cursor stays in view
+      var kept: [Character] = [], used = 1
+      for c in (editing ? Array(shown.reversed()) : Array(shown)) {
+        if used + cells(c) > room { break }
+        kept.append(c)
+        used += cells(c)
+      }
+      body = room < 1 ? "" : editing ? "…" + String(kept.reversed()) : String(kept) + "…"
+    }
+    body += String(repeating: " ", count: max(0, room - cells(body)))
     let barStyle = "\u{1b}[48;2;43;43;43m\u{1b}[38;2;204;204;204m"
     let field = editing ? "\u{1b}[48;2;31;31;31m\u{1b}[38;2;255;255;255m" : barStyle
     let tagStyle = "\u{1b}[48;2;137;209;133m\u{1b}[38;2;31;31;31m"
@@ -132,7 +156,7 @@ final class TerminalDisplay: Display {
       log("frames: \(image.inline ? "inline" : "temp files") (SHOJI_FRAMES)")
       return
     }
-    guard FileManager.default.createFile(atPath: probePath, contents: Data([0, 0, 0])) else {
+    guard [UInt8](repeating: 0, count: 3).withUnsafeBytes({ writePrivateFile(probePath, $0) }) else {
       image.inline = true
       transportKnown = true
       return

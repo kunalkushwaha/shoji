@@ -242,11 +242,20 @@ if flag("--headless") {
 
     var parser = InputParser()
     let input = DispatchSource.makeReadSource(fileDescriptor: term.fd, queue: .main)
+    var escapeWait: DispatchWorkItem?
     input.setEventHandler {
       var buf = [UInt8](repeating: 0, count: 65536)
       let n = read(term.fd, &buf, buf.count)
       if n <= 0 { return }
+      escapeWait?.cancel()
+      escapeWait = nil
       for ev in parser.feed(Array(buf[0..<n])) { display.handle(ev) }
+      if parser.escapePending {
+        // the Escape key, unless the rest of a sequence follows within a moment
+        let wait = DispatchWorkItem { for ev in parser.flushEscape() { display.handle(ev) } }
+        escapeWait = wait
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: wait)
+      }
     }
     input.resume()
     sources.append(input)

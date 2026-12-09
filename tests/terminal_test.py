@@ -3,7 +3,7 @@ frames arrive and draw the page, inline (as over SSH or from a container) and as
 files, that a click on the terminal reaches the page, and that later frames send only
 the rows that changed. Run: python3 -I tests/terminal_test.py [shoji]"""
 import base64, fcntl, socket, functools, http.server, json, os, pty, re, select, shutil, struct, subprocess, sys
-import termios, threading, time, zlib
+import termios, threading, time, unicodedata, zlib
 
 SHOJI = sys.argv[1] if len(sys.argv) > 1 else shutil.which("shoji")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +36,7 @@ class FakeKitty:
         self.buf, self.chunks, self.pending_keys = bytearray(), [], None
         self.img, self.w, self.h = None, 0, 0
         self.commands, self.bytes_in = [], 0
+        self.bar, self.file_modes = "", []
 
     def pump(self, seconds):
         end = time.time() + seconds
@@ -47,6 +48,10 @@ class FakeKitty:
             self.bytes_in += len(data)
             if b"\x1b[14t" in data:                     # text area size in pixels
                 os.write(self.fd, b"\x1b[4;%d;%dt" % (ROWS * CH, COLS * CW))
+            at = data.rfind(b"\x1b[1;1H")                # the top bar: row 1, up to the reset
+            if at >= 0 and data.find(b"\x1b[0m", at) > 0:
+                bar = data[at + 6:data.find(b"\x1b[0m", at)]
+                self.bar = re.sub(r"\x1b\[[0-9;]*m", "", bar.decode(errors="replace"))
             self.buf += data
             self.parse()
 
@@ -84,6 +89,7 @@ class FakeKitty:
         self.pending_keys = None
         if keys.get("t") == "t":
             path = base64.b64decode(data).decode()
+            self.file_modes.append(os.stat(path).st_mode & 0o777)
             with open(path, "rb") as f: px = f.read()
             os.unlink(path)
         else:
@@ -206,6 +212,9 @@ def run(label, probe_answer, expect_transfer, extra_env=None, tty_pixels=True):
         _, _, ref2 = rgba_png(r2)
         os.unlink(r2)
         check("the picture follows the page after the click", similar(t.img, ref2) > 0.97, similar(t.img, ref2))
+        if expect_transfer == "temp files":
+            check("frame files are readable by this user only", t.file_modes and set(t.file_modes) == {0o600},
+                  sorted(set(oct(m) for m in t.file_modes)))
         if expect_transfer == "inline":
             raw = sum(c[4] * t.w * 4 for c in t.commands)
             print("        %d frames, %.1f MB of pixels sent as %.1f MB" % (len(t.commands), raw / 1e6, t.bytes_in / 1e6))
@@ -236,7 +245,43 @@ def run_scaled(scale=1.25):
     finally:
         t.quit()
 
+def run_input():
+    """The terminal's own side: escape sequences cut in two, the Escape key, and the top bar."""
+    print("\ninput and the top bar")
+    t = FakeKitty("OK")
+    try:
+        t.pump(6)
+        sc = t.scale()
+        p = t.ctl("eval", "(() => { const r = document.querySelector('#save').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()")["result"]
+        t.ctl("eval", "window.esc = 0; addEventListener('keydown', e => { if (e.key === 'Escape') esc++ }, true);"
+                      "const f = document.querySelector('#fullname'); f.value = 'Split'; f.focus(); 1")
+        t.pump(0.5)
+        # a mouse report whose ESC arrives in one read and the rest in the next
+        px, py = int(p[0] * sc) + 1, int(p[1] * sc) + CH + 1
+        for part in (b"\x1b", b"[<0;%d;%dM" % (px, py), b"\x1b", b"[<0;%d;%dm" % (px, py)):
+            os.write(t.fd, part)
+            time.sleep(0.004)
+        t.pump(2)
+        out = t.ctl("text", "#out").get("text", "")
+        v = t.ctl("eval", "document.querySelector('#fullname').value + '|' + esc").get("result")
+        check("a mouse report cut after its ESC is still a click", out.startswith("Saved Split /"), out)
+        check("and none of it is typed into the page or taken for Escape", v == "Split|0", v)
+        os.write(t.fd, b"\x1b")
+        t.pump(1)
+        v = t.ctl("eval", "esc").get("result")
+        check("ESC on its own is the Escape key", v == 1, v)
+
+        title = "障子は日本家屋における建具の一つで、明かりを通すように木枠に紙を張ったもの" * 3
+        t.ctl("eval", "document.title = %s; 1" % json.dumps(title))
+        t.pump(1.5)
+        width = sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in t.bar)
+        check("a long Japanese title: the top bar is exactly as wide as the terminal", "障子" in t.bar and width == COLS,
+              (width, COLS, t.bar[:60]))
+    finally:
+        t.quit()
+
 try:
+    run_input()
     if sys.platform.startswith("linux"): run_scaled()      # SHOJI_SCALE is Linux-only (macOS uses the screen's)
     run("terminal can't read our files (SSH, container): inline", "ENOENT:No such file or directory", "inline")
     run("terminal reads our files (local): temp files", "OK", "temp files")

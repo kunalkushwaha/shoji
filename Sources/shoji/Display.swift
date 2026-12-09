@@ -59,7 +59,7 @@ final class KittyImage {
     } else {
       seq += 1
       let path = "/tmp/tty-graphics-protocol-shoji-\(pid)-\(id)-\(seq % 8).rgba"
-      guard FileManager.default.createFile(atPath: path, contents: Data(slice)) else { return nil }
+      guard writePrivateFile(path, slice) else { return nil }
       transfer = "t=t"
       payload = Data(path.utf8).base64EncodedString()
     }
@@ -150,6 +150,23 @@ final class HeadlessDisplay: Display {
   func showFrame(rgba: UnsafeRawBufferPointer, width: Int, height: Int, changedRows: Range<Int>) -> Bool { false }
   func resetFrame() {}
   func status(title: String, url: String, loading: Bool) {}
+}
+
+/// A file in /tmp for the terminal to read: only this user can read it (it holds what's on
+/// the page), and it's created anew, never written through a link someone else left under
+/// that name.
+func writePrivateFile(_ path: String, _ bytes: UnsafeRawBufferPointer) -> Bool {
+  unlink(path)
+  let fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+  guard fd >= 0 else { return false }
+  defer { close(fd) }
+  var off = 0
+  while off < bytes.count {
+    let n = write(fd, bytes.baseAddress! + off, bytes.count - off)
+    if n <= 0 { return false }
+    off += n
+  }
+  return true
 }
 
 /// Remove this process's frame files the terminal hasn't read (on exit).
