@@ -20,7 +20,12 @@ RUN echo "deb http://deb.debian.org/debian bookworm main" > /etc/apt/sources.lis
     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -t bookworm libxml2 \
     && rm -rf /var/lib/apt/lists/*
 ARG SWIFT=6.3
-RUN curl -fsSL https://download.swift.org/swift-${SWIFT}-release/debian12/swift-${SWIFT}-RELEASE/swift-${SWIFT}-RELEASE-debian12.tar.gz \
+# the toolchain for the machine this builds for: x86_64, or arm64 (Apple Silicon, Graviton)
+ARG TARGETARCH
+RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) arch="" ;; arm64) arch="-aarch64" ;; \
+      *) echo "shoji: no Swift toolchain for this architecture" >&2; exit 1 ;; esac \
+    && curl -fsSL https://download.swift.org/swift-${SWIFT}-release/debian12${arch}/swift-${SWIFT}-RELEASE/swift-${SWIFT}-RELEASE-debian12${arch}.tar.gz \
       | tar -xz --strip-components=2 -C /usr
 WORKDIR /src
 COPY Package.swift ./
