@@ -149,6 +149,16 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
     wake()
   }
 
+  /// Test hook (`{"cmd": "crash"}`): kill the page's process, as a crash or the system
+  /// reclaiming memory would.
+  func killPage() {
+    let sel = NSSelectorFromString("_webProcessIdentifier")
+    guard web.responds(to: sel), let m = class_getInstanceMethod(type(of: web), sel) else { return }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> pid_t
+    let pid = unsafeBitCast(method_getImplementation(m), to: Getter.self)(web, sel)
+    if pid > 0 { kill(pid, SIGKILL) }
+  }
+
   /// The display's page area changed size (in device pixels).
   func resized() {
     let size = Browser.pointSize(display.pagePixels, scale: scale)
@@ -368,10 +378,12 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
   // MARK: reading the page
 
   func eval(_ js: String, _ done: @escaping (Any?, String?) -> Void) {
+    if dead { return done(nil, Browser.deadNote) }
+    let before = crashes
     web.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { result in
       switch result {
       case .success(let v): done(v, nil)
-      case .failure(let e): done(nil, (e as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? e.localizedDescription)
+      case .failure(let e): self.explain(e, crashesBefore: before) { done(nil, $0) }
       }
     }
   }
@@ -473,7 +485,9 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     lastError = nil
     lastDialog = nil
+    dead = false
     record(["k": "navigation", "url": webView.url?.absoluteString ?? ""])
+    if let note = crashNote { record(["k": "error", "text": note]); crashNote = nil }
     if let st = pendingStatus { record(["k": "network", "type": "document", "url": st.url, "status": st.status]); pendingStatus = nil }
   }
 
@@ -499,6 +513,46 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
     statusChanged()
   }
   var lastError: String?
+
+  /// The page's process died (a crash, or the system took its memory back). Without this
+  /// the view stays blank and every question to the page waits for ever. The page is
+  /// loaded again, and its error log says so (what was typed into it is gone); a page
+  /// that dies again straight away is left alone, with the error in `status`.
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    log("the page's process died")
+    let again = Date().timeIntervalSince(lastCrash) < 10
+    lastCrash = Date()
+    crashes += 1
+    if again || webView.url == nil {
+      crashNote = nil
+      dead = true
+      lastError = "the page's process crashed" + (again ? " again; it was not reloaded a second time" : "")
+      record(["k": "error", "text": lastError!])
+    } else {
+      crashNote = "the page's process crashed and the page was loaded again: what was typed or changed in it is gone"
+      webView.reload()
+    }
+    lastFrame = []
+    statusChanged()
+    wake(for: 1.5)
+  }
+  /// What went wrong running JavaScript: the page's exception, or that the page's
+  /// process died under it. WebKit reports that as "a result of an unsupported type",
+  /// a moment before it says the process is gone, so that error waits to find out.
+  private func explain(_ e: Error, crashesBefore: Int, _ done: @escaping (String) -> Void) {
+    let text = (e as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? e.localizedDescription
+    let code = (e as? WKError)?.code
+    if code == .webContentProcessTerminated { return done(Browser.crashedUnder) }
+    guard code == .javaScriptResultTypeIsUnsupported else { return done(text) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { done(self.crashes != crashesBefore ? Browser.crashedUnder : text) }
+  }
+  static let crashedUnder = "the page's process crashed while this ran"
+  private var crashes = 0
+  /// Crashed and not loaded again: there is no page to ask anything of.
+  private var dead = false
+  static let deadNote = "the page's process crashed: open a page, or reload this one"
+  private var lastCrash = Date.distantPast
+  private var crashNote: String?
 
   /// Links that open a new window (target=_blank, window.open) load here instead.
   func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -559,10 +613,12 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
 
   /// Run JavaScript in shoji's isolated world (the outline and actions live there).
   func evalHelper(_ js: String, _ args: [String: Any] = [:], _ done: @escaping (Any?, String?) -> Void) {
+    if dead { return done(nil, Browser.deadNote) }
+    let before = crashes
     web.callAsyncJavaScript(js, arguments: args, in: nil, in: Browser.helperWorld) { result in
       switch result {
       case .success(let v): done(v, nil)
-      case .failure(let e): done(nil, (e as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? e.localizedDescription)
+      case .failure(let e): self.explain(e, crashesBefore: before) { done(nil, $0) }
       }
     }
   }

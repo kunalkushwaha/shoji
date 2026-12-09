@@ -117,6 +117,7 @@ final class Browser {
         // HTTP only, as on macOS (file: and data: have no status)
         if status > 0 { Browser.from(ctx).pendingStatus = (uri.map { String(cString: $0) } ?? "", Int(status)) }
       },
+      crashed: { ctx in Browser.from(ctx).crashed() },
       message: { ctx, name, json in
         Browser.from(ctx).message(String(cString: name!), json.map { String(cString: $0) } ?? "null")
       },
@@ -337,6 +338,16 @@ final class Browser {
   }
 
   private func run(_ js: String, world: String?, _ done: @escaping (Any?, String?) -> Void) {
+    if dead { return done(nil, Browser.deadNote) }
+    // the page's process dying under the code is reported as "Unsupported result type",
+    // around the moment the engine says the process is gone: that error waits to find out
+    let before = crashes
+    let done: (Any?, String?) -> Void = { [weak self] v, e in
+      guard let e = e, e.contains("Unsupported result type"), let self = self else { return done(v, e) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        done(nil, self.crashes != before ? "the page's process crashed while this ran" : e)
+      }
+    }
     shoji_engine_eval(web.engine, js, world, { ctx, json, error in
       let done: (Any?, String?) -> Void = take(ctx)
       if let error = error { return done(nil, String(cString: error)) }
@@ -384,7 +395,9 @@ final class Browser {
   private func committed(_ uri: String) {
     lastError = nil
     lastDialog = nil
+    dead = false
     record(["k": "navigation", "url": uri])
+    if let note = crashNote { record(["k": "error", "text": note]); crashNote = nil }
     if let st = pendingStatus { record(["k": "network", "type": "document", "url": st.url, "status": st.status]); pendingStatus = nil }
   }
 
@@ -399,6 +412,37 @@ final class Browser {
     if provisional { record(["k": "network", "type": "document", "url": uri, "failed": true, "error": error]) }
     statusChanged()
   }
+
+  /// The page's process died (a crash, or it used too much memory): load the page again
+  /// and say so in its error log; a page that dies again straight away is left alone,
+  /// with the error in `status`. (As on macOS.)
+  private func crashed() {
+    log("the page's process died")
+    let again = Date().timeIntervalSince(lastCrash) < 10
+    lastCrash = Date()
+    crashes += 1
+    if again || web.url == nil {
+      crashNote = nil
+      dead = true
+      lastError = "the page's process crashed" + (again ? " again; it was not reloaded a second time" : "")
+      record(["k": "error", "text": lastError!])
+    } else {
+      crashNote = "the page's process crashed and the page was loaded again: what was typed or changed in it is gone"
+      shoji_engine_reload(web.engine)
+    }
+    lastFrame = []
+    statusChanged()
+    wake(for: 1.5)
+  }
+  /// Crashed and not loaded again: there is no page to ask anything of.
+  private var dead = false
+  static let deadNote = "the page's process crashed: open a page, or reload this one"
+  private var crashes = 0
+  private var lastCrash = Date.distantPast
+  private var crashNote: String?
+
+  /// Test hook (`{"cmd": "crash"}`): end the page's process, as a crash would.
+  func killPage() { shoji_engine_kill_page(web.engine) }
 
   private func message(_ name: String, _ json: String) {
     let body = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: [.fragmentsAllowed])

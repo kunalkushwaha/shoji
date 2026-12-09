@@ -85,6 +85,11 @@ static gboolean on_decide_policy(WebKitWebView *v, WebKitPolicyDecision *dec, We
   return FALSE;
 }
 
+static void on_process_terminated(WebKitWebView *v, WebKitWebProcessTerminationReason reason, gpointer d) {
+  ShojiEngine *e = d;
+  if (e->cb.crashed) e->cb.crashed(e->cb.ctx);
+}
+
 typedef struct { ShojiEngine *e; char *name; } MsgHandler;
 static void on_named_message(WebKitUserContentManager *m, JSCValue *v, gpointer d) {
   MsgHandler *h = d;
@@ -177,6 +182,7 @@ ShojiEngine *shoji_engine_new(int width, int height, ShojiFilter *filter, const 
   g_signal_connect(e->web, "notify::is-loading", G_CALLBACK(on_notify), e);
   g_signal_connect(e->web, "load-changed", G_CALLBACK(on_load_changed), e);
   g_signal_connect(e->web, "load-failed", G_CALLBACK(on_load_failed), e);
+  g_signal_connect(e->web, "web-process-terminated", G_CALLBACK(on_process_terminated), e);
   g_signal_connect(e->web, "decide-policy", G_CALLBACK(on_decide_policy), e);
   g_signal_connect(e->web, "script-dialog", G_CALLBACK(on_script_dialog), e);
   g_signal_connect(e->web, "create", G_CALLBACK(on_create), e);
@@ -188,6 +194,7 @@ void shoji_engine_go_back(ShojiEngine *e) { webkit_web_view_go_back(e->web); }
 void shoji_engine_go_forward(ShojiEngine *e) { webkit_web_view_go_forward(e->web); }
 void shoji_engine_reload(ShojiEngine *e) { webkit_web_view_reload(e->web); }
 void shoji_engine_stop(ShojiEngine *e) { webkit_web_view_stop_loading(e->web); }
+void shoji_engine_kill_page(ShojiEngine *e) { webkit_web_view_terminate_web_process(e->web); }
 const char *shoji_engine_uri(ShojiEngine *e) { return webkit_web_view_get_uri(e->web); }
 const char *shoji_engine_title(ShojiEngine *e) { return webkit_web_view_get_title(e->web); }
 int shoji_engine_is_loading(ShojiEngine *e) { return webkit_web_view_is_loading(e->web); }

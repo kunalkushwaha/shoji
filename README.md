@@ -97,6 +97,10 @@ only for the command it belongs to: anything else after a command is its text
 (`fill e2 "--draft"`), and `--` ends the options (`type -- --json`). `eval` also works on
 pages whose Content-Security-Policy forbids `eval()`.
 
+If the page's process dies (a crash, or the system taking its memory back), the page is
+loaded again and `errors` says so: what was typed into it is gone. A page that dies again
+within ten seconds is left alone: `status` shows the error, and `open` or `reload` starts over.
+
 The headless browser quits after 30 idle minutes. `--name` keeps several apart (one
 browser per name, also when several commands start it at the same moment);
 `--offline` (when it starts) blocks everything remote — blocked requests show up in

@@ -20,6 +20,8 @@ typedef struct {
   void (*failed)(void *ctx, const char *uri, const char *error, int provisional);
   /// the main document's HTTP response
   void (*response)(void *ctx, const char *uri, int status);
+  /// the page's process died
+  void (*crashed)(void *ctx);
   /// a script message from the page: name and its body as JSON
   void (*message)(void *ctx, const char *name, const char *json);
   /// alert/confirm/prompt (type 0/1/2). Return 1 to accept; for a prompt, set *answer
@@ -42,6 +44,8 @@ void shoji_engine_go_back(ShojiEngine *e);
 void shoji_engine_go_forward(ShojiEngine *e);
 void shoji_engine_reload(ShojiEngine *e);
 void shoji_engine_stop(ShojiEngine *e);
+/// End the page's process (a test's stand-in for a crash).
+void shoji_engine_kill_page(ShojiEngine *e);
 /// The current state; the strings belong to the engine (valid until the next change).
 const char *shoji_engine_uri(ShojiEngine *e);
 const char *shoji_engine_title(ShojiEngine *e);

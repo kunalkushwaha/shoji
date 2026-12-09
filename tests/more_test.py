@@ -298,6 +298,39 @@ try:
     got = b.recv(65536).decode(); b.close()
     check("a reply for a client that left doesn't go to the next one", "#second-never" in got, got)
     check("the browser outlives a client that left", ctl("status", raw=True, name=STRICT).get("ok") is True)
+
+    # the page's process dies (a crash, or the system taking its memory back)
+    def crash():
+        c = socket.socket(socket.AF_UNIX); c.connect(path); c.settimeout(10)
+        c.sendall(b'{"cmd":"crash"}\n'); c.recv(65536); c.close()
+    def quick(*a):
+        try:
+            return subprocess.run([SHOJI, "ctl", "--name", STRICT, "--json"] + list(a), capture_output=True, text=True, timeout=15).stdout
+        except subprocess.TimeoutExpired:
+            return "(no answer in 15 s)"
+    ctl("open", page, name=STRICT)
+    ctl("fill", "Title", "typed before the crash", name=STRICT)
+    slow = subprocess.Popen([SHOJI, "ctl", "--name", STRICT, "eval", "new Promise(r => setTimeout(() => r('late'), 8000))"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    time.sleep(1)
+    crash()
+    try:
+        out = slow.communicate(timeout=7)[0]
+    except subprocess.TimeoutExpired:
+        slow.kill(); out = "(still waiting)"
+    check("crash: a command that was running is told", "crashed" in out, out)
+    deadline = time.time() + 10
+    while time.time() < deadline and '"title":"Post"' not in quick("status").replace('": "', '":"'): time.sleep(0.2)
+    lines = quick("snapshot")
+    check("crash: the page is loaded again and answers", "Details" in lines, lines)
+    check("crash: the error log says so", "crashed" in quick("errors"), quick("errors"))
+    crash(); time.sleep(0.5)
+    r = quick("status")
+    check("crash twice in a row: not reloaded again, status says why", "crashed again" in r, r)
+    r = quick("snapshot")
+    check("crash twice in a row: commands say there is no page", "crashed" in r and '"ok":false' in r.replace(" ", ""), r)
+    r = ctl("reload", raw=True, name=STRICT)
+    check("crash: reload brings the page back", r.get("title") == "Post" and "error" not in r, r)
 finally:
     ctl("quit", name=STRICT)
 
