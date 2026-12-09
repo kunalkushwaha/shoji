@@ -149,7 +149,11 @@ def run(label, extra_env=None, inline=False):
         n.send({"cmd": "type", "text": "Adx"})
         n.send({"cmd": "key", "key": "Backspace"})
         n.send({"cmd": "type", "text": "a 日本"})
-        v = n.eval("document.querySelector('#fullname').value")
+        # typed text reaches the page a moment after the command (on a slow machine the last
+        # character, which goes through the input method, came after an eval sent right behind it)
+        end, v = time.time() + 5, None
+        while v != "Ada 日本" and time.time() < end:
+            v = n.eval("document.querySelector('#fullname').value")
         check("typing reaches the field (Backspace, non-ASCII)", v == "Ada 日本", v)
         check("typing sends only changed rows (a=f)",
               n.until(lambda: any(isinstance(c, dict) and c.get("a") == "f" and int(c["v"]) < n.h
