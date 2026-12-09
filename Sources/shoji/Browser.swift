@@ -60,6 +60,13 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
     let size = Browser.pointSize(display.pagePixels, scale: scale)
     window = PageWindow(contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),
                         styleMask: [.borderless], backing: .buffered, defer: false)
+    // What's typed is what the page gets: without these, WebKit follows the Mac's keyboard
+    // settings and turns -- into —, "x" into “x”, and "teh" into "the" as it's typed
+    // (`ctl type 'npm run x -- --watch'` arrived as "npm run x — —watch").
+    UserDefaults.standard.register(defaults: [
+      "WebAutomaticDashSubstitutionEnabled": false, "WebAutomaticQuoteSubstitutionEnabled": false,
+      "WebAutomaticTextReplacementEnabled": false, "WebAutomaticSpellingCorrectionEnabled": false,
+    ])
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()          // private by default
     if let rules = rules { config.userContentController.add(rules) }

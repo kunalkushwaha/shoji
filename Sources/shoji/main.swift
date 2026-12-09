@@ -17,30 +17,68 @@ import CShojiWPE
 
 let argv = Array(CommandLine.arguments.dropFirst())
 
-func flag(_ name: String) -> Bool { argv.contains(name) }
-func option(_ name: String) -> String? {
-  if let i = argv.firstIndex(of: name), i + 1 < argv.count { return argv[i + 1] }
-  if let a = argv.first(where: { $0.hasPrefix(name + "=") }) { return String(a.dropFirst(name.count + 1)) }
-  return nil
-}
-func positional(_ args: [String]) -> [String] {
-  var out: [String] = [], skip = false
-  for a in args {
-    if skip { skip = false; continue }
-    if ["--name", "--image-id", "--size", "--idle-exit", "--level", "--max", "--timeout"].contains(a) { skip = true; continue }
-    if a.hasPrefix("--") { continue }
-    out.append(a)
-  }
-  return out
-}
 func fail(_ s: String) -> Never {
   FileHandle.standardError.write((s + "\n").data(using: .utf8)!)
   exit(1)
 }
 
+// MARK: arguments
+
+/// The command line, read once. An option counts only where it means something:
+/// after a ctl command, only that command's own options and the ones every ctl
+/// command takes; anything else there is the command's text (`ctl fill e2 "--draft"`,
+/// `ctl type -v`). `--` ends the options: `ctl type -- --json`.
+struct Arguments {
+  var flags: Set<String> = []
+  var options: [String: String] = [:]
+  var positional: [String] = []
+  /// "--something" shoji doesn't know, kept as text (the caller decides if that's an error).
+  var unknown: [String] = []
+
+  /// Options that take a value (`--name N` or `--name=N`).
+  static let valued: Set<String> = ["--name", "--image-id", "--size", "--idle-exit", "--exit-after", "--level", "--max", "--timeout"]
+  static let modes: Set<String> = ["--headless", "--embed", "--control", "--offline", "--sound", "--name", "--image-id",
+                                   "--size", "--idle-exit", "--exit-after", "--help", "--version"]
+  /// What every ctl command takes.
+  static let ctlCommon: Set<String> = ["--name", "--offline", "--sound", "--json"]
+  static let ctlOwn: [String: Set<String>] = [
+    "snapshot": ["--text", "--view", "--max"],
+    "console": ["--all", "--clear", "--level"], "errors": ["--all", "--clear"], "network": ["--all", "--clear", "--failed"],
+    "key": ["--down", "--up"], "screenshot": ["--retina", "--full"], "status": ["--no-start"],
+    "wait": ["--timeout"], "open": ["--timeout"], "back": ["--timeout"], "forward": ["--timeout"], "reload": ["--timeout"],
+  ]
+
+  init(_ argv: [String]) {
+    let ctl = argv.first == "ctl"
+    var i = 0, optionsEnded = false
+    while i < argv.count {
+      let a = argv[i]
+      i += 1
+      if optionsEnded { positional.append(a); continue }
+      if a == "--" { optionsEnded = true; continue }
+      let command = ctl && positional.count >= 2 ? positional[1] : nil      // the ctl command, once it's been read
+      if (a == "-h" || a == "-v") && command == nil { flags.insert(a == "-h" ? "--help" : "--version"); continue }
+      guard a.hasPrefix("--") else { positional.append(a); continue }
+      let key = a.split(separator: "=", maxSplits: 1).first.map(String.init) ?? a
+      let known: Set<String>
+      if let c = command { known = Arguments.ctlCommon.union(Arguments.ctlOwn[c] ?? []) }
+      else if ctl { known = Arguments.ctlCommon.union(["--help", "--version"]) }
+      else { known = Arguments.modes }
+      guard known.contains(key) else { unknown.append(a); positional.append(a); continue }
+      if !Arguments.valued.contains(key) { flags.insert(key); continue }
+      if a.count > key.count { options[key] = String(a.dropFirst(key.count + 1)) }
+      else if i < argv.count { options[key] = argv[i]; i += 1 }
+    }
+  }
+}
+
+let arguments = Arguments(argv)
+func flag(_ name: String) -> Bool { arguments.flags.contains(name) }
+func option(_ name: String) -> String? { arguments.options[name] }
+
 let version = "0.3.1"
-if flag("--version") || flag("-v") { print("shoji \(version)"); exit(0) }
-if flag("--help") || flag("-h") {
+if flag("--version") { print("shoji \(version)"); exit(0) }
+if flag("--help") {
   print("""
   shoji \(version) — a WebKit browser in your terminal (kitty graphics: Ghostty, kitty, WezTerm)
 
@@ -51,10 +89,10 @@ if flag("--help") || flag("-h") {
 
   ctl commands: open, snapshot, click, fill, select, check, uncheck, type, key, scroll,
                 text, html, eval, screenshot [--full], console, errors, network, dialog,
-                wait, status, back, forward, reload, sound on|off, quit   (shoji ctl alone: usage)
+                wait, resize <w> <h>, status, back, forward, reload, sound on|off, quit
                 key <name|char> [--down|--up]: hold keys down (games)
   options:      --offline  block every non-local request · --name N  separate browsers
-                --json     raw replies (ctl)
+                --json     raw replies (ctl) · --  ends the options: ctl type -- --json
 
   Keys (terminal): Ctrl+L address · Ctrl+R reload · Ctrl+B/N back/forward · Ctrl+Q quit
   """)
@@ -65,8 +103,9 @@ let name = option("--name") ?? "default"
 let offline = flag("--offline")
 
 if argv.first == "ctl" {
-  runControlClient(Array(argv.dropFirst()))   // never returns
+  runControlClient(Array(arguments.positional.dropFirst()))   // never returns
 }
+if let u = arguments.unknown.first { fail("unknown option \(u) (shoji --help)") }
 
 // MARK: browser modes
 
@@ -116,7 +155,7 @@ func serveControl(_ c: Controller) {
   if server.start() { keep.append(server) }
 }
 
-let target = positional(argv).first
+let target = arguments.positional.first
 
 if flag("--headless") {
   // MARK: headless, for agents
@@ -127,6 +166,9 @@ if flag("--headless") {
   let scale = 1.0                       // headless WPE draws at one device pixel per CSS pixel
   #endif
   let display = HeadlessDisplay(width: Int((size.first ?? 1280) * scale), height: Int((size.last ?? 800) * scale))
+  // one browser per name: when several `shoji ctl` start one at the same moment, the
+  // first keeps going and the others leave it to it
+  if !ControlServer.claim(socketPath(name: name), wait: true) { exit(0) }
   compileOfflineRules { rules in
     let b = Browser(display: display, offline: offline, rules: rules)
     b.muted = !flag("--sound")            // nobody is listening to a headless browser

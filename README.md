@@ -86,9 +86,17 @@ shoji ctl screenshot page.png --full     # then look at the PNG
 shoji ctl type "text" · key Enter · eval "document.title" · text "#msg" · scroll bottom · back
 shoji ctl dialog dismiss                 # how confirm()/prompt() are answered (default: accept)
 shoji ctl key w --down · key w --up      # games: hold keys (letters, Space, arrows…) and let go
+shoji ctl resize 375 812                 # the headless view in CSS pixels: check a page at a phone's size
 ```
 
-The headless browser quits after 30 idle minutes. `--name` keeps several apart;
+A target that is plain words is read as a name first (`fill Title …` is the field called
+Title, not the `<title>` element); `css=…` or `text=…` says which you mean. An option counts
+only for the command it belongs to: anything else after a command is its text
+(`fill e2 "--draft"`), and `--` ends the options (`type -- --json`). `eval` also works on
+pages whose Content-Security-Policy forbids `eval()`.
+
+The headless browser quits after 30 idle minutes. `--name` keeps several apart (one
+browser per name, also when several commands start it at the same moment);
 `--offline` (when it starts) blocks everything remote — blocked requests show up in
 `errors`. The headless browser is muted (nobody is listening): `--sound` when it starts,
 or `shoji ctl sound on`. `--json` prints raw replies. Tested by `tests/agent_test.py` and

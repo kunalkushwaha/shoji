@@ -52,8 +52,7 @@ final class Controller {
       }
     case "eval":
       guard let js = req["js"] as? String else { return reply(err("eval needs js")) }
-      // the last expression's value, awaiting promises
-      evalJS("return await eval(\(jsString(js)))", reply) { v in ["ok": true, "result": jsonSafe(v)] }
+      evalPage(js, reply)
     case "click":
       if let p = point(req) {
         b.click(x: p.x, y: p.y)
@@ -175,8 +174,13 @@ final class Controller {
         e.rows = req["rows"] as? Int ?? e.rows
         e.cellWidth = req["cellWidth"] as? Double ?? e.cellWidth
         e.cellHeight = req["cellHeight"] as? Double ?? e.cellHeight
-      } else if let h = headless, let w = req["width"] as? Double, let ht = req["height"] as? Double {
+      } else if let h = headless {
+        guard let w = req["width"] as? Double, let ht = req["height"] as? Double, w > 0, ht > 0 else {
+          return reply(err("resize needs width and height"))
+        }
         h.size = (Int(w * b.scale), Int(ht * b.scale))
+      } else {
+        return reply(err("this page is as large as its terminal: only a headless browser can be resized"))
       }
       b.resized()
       reply(["ok": true, "width": b.web.bounds.width, "height": b.web.bounds.height])
@@ -217,6 +221,25 @@ final class Controller {
 
   private func evalJS(_ js: String, _ reply: @escaping Reply, _ map: @escaping (Any?) -> [String: Any]) {
     browser.eval(js) { v, e in reply(e != nil ? err(e!) : map(v)) }
+  }
+
+  /// `ctl eval`: the last expression's value, awaiting promises. A page whose
+  /// Content-Security-Policy forbids eval() refuses that before any of the code runs;
+  /// the code then runs as a function body instead (which the policy doesn't cover):
+  /// as one expression, or if it isn't one, as statements (their value: what they `return`).
+  private func evalPage(_ js: String, _ reply: @escaping Reply) {
+    let b = browser
+    func done(_ v: Any?, _ e: String?) { reply(e != nil ? err(e!) : ["ok": true, "result": jsonSafe(v)]) }
+    b.eval("return await eval(\(jsString(js)))") { v, e in
+      guard let e = e, e.contains("EvalError"), e.contains("Content Security Policy") else { return done(v, e) }
+      var expr = js.trimmingCharacters(in: .whitespacesAndNewlines)
+      while expr.hasSuffix(";") { expr = String(expr.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines) }
+      b.eval("return (\n\(expr)\n)") { v, e in
+        // a SyntaxError here is from reading the code, not running it: nothing has run yet
+        guard let e = e, e.contains("SyntaxError") else { return done(v, e) }
+        b.eval(js, done)
+      }
+    }
   }
 
   func status(_ reply: @escaping Reply) {
@@ -346,6 +369,34 @@ func jsonLine(_ obj: [String: Any]) -> Data {
   return d
 }
 
+/// One client of the control socket. A reply can come long after its command (a wait,
+/// a slow page); by then the client may be gone and its descriptor's number may belong
+/// to someone else, so replies go through here and stop when the connection closes.
+private final class Connection {
+  let fd: Int32
+  private(set) var open = true
+  init(fd: Int32) { self.fd = fd }
+
+  func send(_ obj: [String: Any]) {
+    guard open else { return }
+    let d = jsonLine(obj)
+    d.withUnsafeBytes { buf in
+      var off = 0
+      while off < buf.count {
+        let n = write(fd, buf.baseAddress! + off, buf.count - off)
+        if n <= 0 { break }
+        off += n
+      }
+    }
+  }
+
+  func hangUp() {
+    guard open else { return }
+    open = false
+    close(fd)
+  }
+}
+
 /// The control socket: a Unix socket only this user can open.
 final class ControlServer {
   let path: String
@@ -353,13 +404,39 @@ final class ControlServer {
   private var readers: [Int32: LineReader] = [:]
   let handler: ([String: Any], @escaping Reply) -> Void
 
+  /// One server per socket path: a lock file (`<path>.lock`, flock) held while this
+  /// process lives. Without it, browsers started at the same moment each took the
+  /// socket from the one before, which then sat unreachable until its idle exit.
+  /// `wait`: when someone else holds the lock but nothing answers on the socket yet
+  /// (a browser still starting, or one on its way out), try again for a few seconds.
+  static func claim(_ path: String, wait: Bool = false) -> Bool {
+    if locks[path] != nil { return true }
+    let fd = open(path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { return false }
+    for attempt in 0..<30 {
+      if flock(fd, LOCK_EX | LOCK_NB) == 0 { locks[path] = fd; return true }
+      if !wait { break }
+      let c = connectSocket(path)
+      if c >= 0 { close(c); break }               // a live browser has this name
+      if attempt < 29 { usleep(100_000) }
+    }
+    close(fd)
+    return false
+  }
+  private static var locks: [String: Int32] = [:]
+
   init(path: String, handler: @escaping ([String: Any], @escaping Reply) -> Void) {
     self.path = path
     self.handler = handler
   }
 
   func start() -> Bool {
-    unlink(path)
+    guard ControlServer.claim(path) else {
+      log("control socket \(path): another shoji has this name")
+      return false
+    }
+    signal(SIGPIPE, SIG_IGN)                       // a client that left mustn't take the browser with it
+    unlink(path)                                  // a dead browser's socket
     let fd = socket(AF_UNIX, sockStream, 0)
     guard fd >= 0, var addr = unixAddress(path) else { return false }
     let ok = withUnsafePointer(to: &addr) {
@@ -371,17 +448,12 @@ final class ControlServer {
     src.setEventHandler { [unowned self] in
       let c = accept(fd, nil, nil)
       guard c >= 0 else { return }
-      self.readers[c] = LineReader(fd: c, onLine: { line in
-        guard let req = parseLine(line) else {
-          let d = jsonLine(["ok": false, "error": "not JSON"]); _ = d.withUnsafeBytes { write(c, $0.baseAddress, d.count) }
-          return
-        }
-        self.handler(req) { r in
-          let d = jsonLine(r)
-          _ = d.withUnsafeBytes { write(c, $0.baseAddress, d.count) }
-        }
+      let conn = Connection(fd: c)
+      self.readers[c] = LineReader(fd: c, onLine: { [unowned self] line in
+        guard let req = parseLine(line) else { return conn.send(["ok": false, "error": "not JSON"]) }
+        self.handler(req) { r in conn.send(r) }
       }, onClose: { [unowned self] in
-        close(c)
+        conn.hangUp()
         self.readers[c] = nil
       })
     }

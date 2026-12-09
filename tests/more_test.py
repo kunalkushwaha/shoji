@@ -182,6 +182,89 @@ try:
 finally:
     ctl("quit", name=SND)
 
+# targets, options and eval on a page with a strict Content-Security-Policy
+STRICT = NAME + "-strict"
+def browsers(name):
+    """How many headless browsers with this name are running."""
+    want = ["--headless", "--name", name]
+    if sys.platform.startswith("linux"):
+        n = 0
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                with open("/proc/%s/cmdline" % pid, "rb") as f: args = f.read().decode(errors="replace").split("\0")
+            except OSError: continue
+            n += any(args[i:i + 3] == want for i in range(len(args)))
+        return n
+    out = subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+    return sum(1 for l in out.splitlines() if " ".join(want) + " " in l + " ")
+try:
+    page = os.path.join(tmp, "strict.html")
+    with open(page, "w") as f:
+        f.write("""<!doctype html><html><head><title>Post</title>
+<meta http-equiv="Content-Security-Policy" content="script-src 'unsafe-inline'"></head><body>
+<label>Title <input id="t"></label> <label>Body <textarea id="b"></textarea></label>
+<button onclick="out.textContent = 'details clicked'">Details</button>
+<details><summary>More</summary>inside</details><p id="out"></p></body></html>""")
+    # several commands at once, none with a browser yet: they must end up sharing one
+    ps = [subprocess.Popen([SHOJI, "ctl", "--name", STRICT, "open", page], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+          for _ in range(4)]
+    outs = [p.communicate(timeout=60)[0] for p in ps]
+    check("started at the same moment: every command is answered", all("Post" in o for o in outs), outs)
+    time.sleep(3.5)                                   # the ones that lost the name give up within 3 s
+    check("started at the same moment: one browser", browsers(STRICT) == 1, browsers(STRICT))
+
+    r = ctl("fill", "Title", "My post", name=STRICT)
+    check("a field called Title (not the <title> element)", r == 'filled textbox "Title" = "My post"', r)
+    r = ctl("fill", "Body", "some text", name=STRICT)
+    check("a field called Body (not <body>)", r == 'filled textbox "Body" = "some text"', r)
+    r = ctl("click", "Details", name=STRICT)
+    check("a button called Details (not <details>)", ctl("text", "#out", name=STRICT) == "details clicked", r)
+    ctl("click", "summary", name=STRICT)
+    v = ctl("eval", "document.querySelector('details').open", raw=True, name=STRICT)
+    check("a tag name nothing is called is still a selector", v.get("result") is True, v)
+
+    r = ctl("fill", "#t", "--draft", name=STRICT)
+    check("a value that starts with --", r == 'filled textbox "Title" = "--draft"', r)
+    ctl("click", "Body", name=STRICT)
+    ctl("key", "End", name=STRICT)
+    ctl("type", "--", ' -- --json "q" it\'s -v', name=STRICT)
+    v = ctl("eval", "document.querySelector('#b').value", raw=True, name=STRICT).get("result")
+    check("type: dashes and quotes arrive as typed; -- ends the options", v == 'some text -- --json "q" it\'s -v', v)
+    r = subprocess.run([SHOJI, "ctl", "--name", STRICT, "type", "-v"], capture_output=True, text=True, timeout=60)
+    check("-v after a command is its text, not --version", r.stdout.strip() == "ok", r.stdout + r.stderr)
+    r = subprocess.run([SHOJI, "ctl", "--name", STRICT, "screenshot", "--ful"], capture_output=True, text=True, timeout=60)
+    check("an option the command doesn't have is refused", r.returncode != 0 and "--ful" in r.stderr, r.stdout + r.stderr)
+
+    v = ctl("eval", "1 + 1;", raw=True, name=STRICT)
+    check("eval where the page's policy forbids eval(): an expression", v.get("result") == 2, v)
+    v = ctl("eval", "await Promise.resolve(7) // a comment", raw=True, name=STRICT)
+    check("eval under that policy: awaits", v.get("result") == 7, v)
+    v = ctl("eval", "const a = 20; return a + 1", raw=True, name=STRICT)
+    check("eval under that policy: statements with a return", v.get("result") == 21, v)
+    v = ctl("eval", "nonexistent_thing.x", raw=True, name=STRICT)
+    check("eval under that policy: exceptions", v.get("ok") is False and "nonexistent_thing" in v.get("error", ""), v)
+
+    r = ctl("resize", "375", "812", name=STRICT)
+    v = ctl("eval", "[innerWidth, innerHeight]", raw=True, name=STRICT).get("result")
+    check("resize: the view becomes a phone's", r == "375 x 812" and v == [375, 812], (r, v))
+    shot = os.path.join(tmp, "phone.png")
+    ctl("screenshot", shot, name=STRICT)
+    check("resize: screenshots follow", png_size(shot) == (375, 812), png_size(shot))
+
+    # a client that leaves before its reply: the reply must not reach the next client
+    import socket
+    path = os.path.join(tempfile.gettempdir(), "shoji-%s.sock" % STRICT)
+    a = socket.socket(socket.AF_UNIX); a.connect(path)
+    a.sendall(b'{"cmd":"wait","selector":"#first-never","timeout":1}\n'); a.close()
+    time.sleep(0.2)
+    b = socket.socket(socket.AF_UNIX); b.connect(path); b.settimeout(10)
+    b.sendall(b'{"cmd":"wait","selector":"#second-never","timeout":2.5}\n')
+    got = b.recv(65536).decode(); b.close()
+    check("a reply for a client that left doesn't go to the next one", "#second-never" in got, got)
+    check("the browser outlives a client that left", ctl("status", raw=True, name=STRICT).get("ok") is True)
+finally:
+    ctl("quit", name=STRICT)
+
 # --offline: a separate browser started with the rules
 OFF = NAME + "-offline"
 try:

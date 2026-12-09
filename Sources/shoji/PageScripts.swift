@@ -241,6 +241,8 @@ let helperScript = """
   };
 
   // A target: a ref from the last snapshot (e12), text=…, css=…, a CSS selector, or visible text.
+  // Plain words are read as a name first: as selectors they'd be tag names, and "Title",
+  // "Body" or "Details" would find <title>, <body> or <details> instead of what's called that.
   S.find = spec => {
     spec = String(spec);
     if (/^e\\d+$/.test(spec)) {
@@ -255,10 +257,10 @@ let helperScript = """
       return e;
     }
     let text = spec;
+    const selector = () => { try { return document.querySelector(spec); } catch (err) { return null; } };
+    const words = /^[\\p{L}\\p{N}_\\s-]+$/u.test(spec);
     if (spec.startsWith('text=')) text = spec.slice(5);
-    else {
-      try { const e = document.querySelector(spec); if (e) return e; } catch (err) {}
-    }
+    else if (!words) { const e = selector(); if (e) return e; }
     const want = txt(text).toLowerCase();
     let exact = null, partial = null, any = null;
     const w = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_ELEMENT);
@@ -278,7 +280,7 @@ let helperScript = """
         if (t === want) any = e;     // keep the innermost match
       }
     }
-    const found = exact || partial || any;
+    const found = exact || partial || any || (words ? selector() : null);
     if (!found) throw new Error('nothing named "' + text + '" (try shoji ctl snapshot)');
     return found;
   };

@@ -16,17 +16,24 @@
 //   shoji ctl screenshot [file.png] [--full] [--retina]
 //   shoji ctl dialog accept [text] | dismiss    how confirm()/prompt() are answered
 //   shoji ctl scroll <px|top|bottom> · wait [selector] [--timeout S]
-//   shoji ctl status | back | forward | reload | quit
+//   shoji ctl resize <width> <height>   the headless browser's view, in CSS pixels (375 812: a phone)
+//   shoji ctl status | back | forward | reload | quit      (open/back/forward/reload: [--timeout S])
 //
 // A headless browser is started on first use (one per --name; it quits after
 // 30 idle minutes). --offline applies when it's started. --json prints replies raw.
+// An option counts only for the command it belongs to; anything else after a command
+// is its text (fill e2 "--draft"), and -- ends the options (type -- --json).
 import Foundation
 
-func runControlClient(_ args: [String]) -> Never {
-  let rest = positional(args)
+/// Commands whose arguments are free text: a "--word" shoji doesn't know is part of it.
+private let textCommands: Set<String> = ["click", "fill", "select", "check", "uncheck", "type", "eval", "dialog", "text", "html", "wait"]
+
+/// `rest`: the command and its arguments (options are in `arguments`, see main.swift).
+func runControlClient(_ rest: [String]) -> Never {
   guard let cmd = rest.first else { fail("usage: shoji ctl <open|text|click|type|key|scroll|eval|screenshot|wait|status|…> [args]") }
   let a = Array(rest.dropFirst())
-  let raw = args.contains("--json")
+  let raw = flag("--json")
+  if !textCommands.contains(cmd), let u = arguments.unknown.first { fail("unknown option \(u) for ctl \(cmd)") }
   var req: [String: Any] = ["cmd": cmd]
 
   switch cmd {
@@ -36,6 +43,7 @@ func runControlClient(_ args: [String]) -> Never {
     let p = (u as NSString).expandingTildeInPath
     req["url"] = FileManager.default.fileExists(atPath: p) && !u.contains("://")
       ? URL(fileURLWithPath: p).standardizedFileURL.absoluteString : u
+    if let t = option("--timeout").flatMap(Double.init) { req["timeout"] = t }
   case "text", "html":
     if let s = a.first { req["selector"] = s }
   case "click":
@@ -43,8 +51,8 @@ func runControlClient(_ args: [String]) -> Never {
     else if !a.isEmpty { req["target"] = a.joined(separator: " ") }
     else { fail("ctl click <e12 | \"visible text\" | css selector> | <x> <y>") }
   case "snapshot":
-    if args.contains("--text") { req["text"] = true }
-    if args.contains("--view") { req["view"] = true }
+    if flag("--text") { req["text"] = true }
+    if flag("--view") { req["view"] = true }
     if let m = option("--max").flatMap(Int.init) { req["max"] = m }
   case "fill", "select":
     guard a.count >= 2 else { fail("ctl \(cmd) <target> <value>") }
@@ -54,9 +62,9 @@ func runControlClient(_ args: [String]) -> Never {
     guard !a.isEmpty else { fail("ctl \(cmd) <target>") }
     req["target"] = a.joined(separator: " ")
   case "console", "errors", "network":
-    if args.contains("--all") { req["all"] = true }
-    if args.contains("--clear") { req["clear"] = true }
-    if args.contains("--failed") { req["failed"] = true }
+    if flag("--all") { req["all"] = true }
+    if flag("--clear") { req["clear"] = true }
+    if flag("--failed") { req["failed"] = true }
     if let l = option("--level") { req["level"] = l }
   case "dialog":
     req["action"] = a.first ?? "accept"
@@ -67,7 +75,7 @@ func runControlClient(_ args: [String]) -> Never {
   case "key":
     guard let k = a.first else { fail("ctl key <name>") }
     req["key"] = k
-    if args.contains("--down") { req["action"] = "down" } else if args.contains("--up") { req["action"] = "up" }
+    if flag("--down") { req["action"] = "down" } else if flag("--up") { req["action"] = "up" }
   case "sound":
     guard let s = a.first, s == "on" || s == "off" else { fail("ctl sound on|off") }
     req["on"] = s == "on"
@@ -80,12 +88,17 @@ func runControlClient(_ args: [String]) -> Never {
     req["js"] = a.joined(separator: " ")
   case "screenshot":
     if let p = a.first { req["path"] = URL(fileURLWithPath: (p as NSString).expandingTildeInPath).path }
-    if args.contains("--retina") { req["scale"] = 2.0 }
-    if args.contains("--full") { req["full"] = true }
+    if flag("--retina") { req["scale"] = 2.0 }
+    if flag("--full") { req["full"] = true }
   case "wait":
     if let s = a.first { req["selector"] = s }
     if let t = option("--timeout").flatMap(Double.init) { req["timeout"] = t }
-  case "status", "back", "forward", "reload", "stop", "quit", "start":
+  case "resize":
+    guard a.count == 2, let w = Double(a[0]), let h = Double(a[1]), w > 0, h > 0 else { fail("ctl resize <width> <height>") }
+    req["width"] = w; req["height"] = h
+  case "back", "forward", "reload":
+    if let t = option("--timeout").flatMap(Double.init) { req["timeout"] = t }
+  case "status", "stop", "quit", "start":
     break
   default:
     fail("unknown command: \(cmd)")
@@ -94,7 +107,7 @@ func runControlClient(_ args: [String]) -> Never {
   let path = socketPath(name: name)
   var fd = connectSocket(path)
   if fd < 0 {
-    if cmd == "quit" || cmd == "status" && args.contains("--no-start") { fail("no shoji running (name \(name))") }
+    if cmd == "quit" || cmd == "status" && flag("--no-start") { fail("no shoji running (name \(name))") }
     startHeadless()
     let deadline = Date().addingTimeInterval(8)
     while fd < 0 && Date() < deadline { usleep(100_000); fd = connectSocket(path) }
@@ -152,7 +165,7 @@ func runControlClient(_ args: [String]) -> Never {
     print("dialogs: \(reply["dialogs"] ?? "")")
   case "console", "errors", "network":
     let entries = reply["entries"] as? [[String: Any]] ?? []
-    if entries.isEmpty { print("(none since the page loaded\(args.contains("--all") ? "" : "; --all for earlier pages"))") }
+    if entries.isEmpty { print("(none since the page loaded\(flag("--all") ? "" : "; --all for earlier pages"))") }
     for e in entries { print(formatEntry(e)) }
   case "open", "back", "forward", "reload", "status", "scroll", "wait":
     if let t = reply["title"] as? String { print(t.isEmpty ? "(no title)" : t) }
@@ -164,6 +177,8 @@ func runControlClient(_ args: [String]) -> Never {
     if reply["title"] == nil && reply["url"] == nil { print("ok") }
   case "sound":
     print((reply["muted"] as? Bool ?? true) ? "sound off (muted)" : "sound on")
+  case "resize":
+    print("\((reply["width"] as? NSNumber)?.intValue ?? 0) x \((reply["height"] as? NSNumber)?.intValue ?? 0)")
   default: print("ok")
   }
   exit(0)
